@@ -28,10 +28,11 @@
         const context = cast.framework.CastReceiverContext.getInstance();
         const player = context.getPlayerManager();
 
-        player.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, () => document.body.classList.add('playing'));
-        player.addEventListener(cast.framework.events.EventType.MEDIA_FINISHED, () => document.body.classList.remove('playing'));
-        player.addEventListener(cast.framework.events.EventType.PLAYER_STATE_CHANGED, event => {
-            if (event.state === 'IDLE') {
+        const events = cast.framework.events.EventType;
+        player.addEventListener(events.PLAYER_LOAD_COMPLETE, () => document.body.classList.add('playing'));
+        player.addEventListener(events.MEDIA_FINISHED, () => document.body.classList.remove('playing'));
+        player.addEventListener(events.MEDIA_STATUS, event => {
+            if (event.mediaStatus && event.mediaStatus.playerState === 'IDLE') {
                 document.body.classList.remove('playing');
             }
         });

@@ -16,10 +16,11 @@ public sealed class GoogleCastOptions
     public TimeSpan ReconnectInterval { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>
-    /// The Cast receiver app; devices show its name. The default is Google's Default Media Receiver. Register a
-    /// Styled Media Receiver named "Augora" in the Google Cast SDK Developer Console and publish it to show that.
+    /// The Cast receiver app; devices show its name. The default is Augora's own receiver, a Custom Receiver that
+    /// loads <c>https://music.huizenauta.nl/receiver/</c>. Set it to <c>CC1AD845</c> for Google's Default Media Receiver,
+    /// or to your own application id to serve the page (<c>/receiver/</c> on this server) from another address.
     /// </summary>
-    public string ReceiverAppId { get; set; } = "CC1AD845";
+    public string ReceiverAppId { get; set; } = "1A2902C3";
 
     /// <summary>
     /// Devices known from elsewhere, e.g. discovered by the Aspire AppHost for a container that mDNS cannot reach.

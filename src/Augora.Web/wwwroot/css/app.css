@@ -45,6 +45,24 @@ input, button, select, textarea {
     min-width: 0;
 }
 
+/* Fill the visible viewport (dvh, not vh: on phones vh includes the browser/navigation bars) and let the
+   body row shrink and scroll, so the now-playing footer never overlaps the page content. */
+.app-layout {
+    /* Pinned to the viewport of whatever hosts us (browser, or the Home Assistant app's ingress iframe). */
+    position: fixed;
+    inset: 0;
+    height: auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.app-layout > .rz-body {
+    min-height: 0;
+}
+
+.app-layout > .rz-footer {
+    padding-bottom: env(safe-area-inset-bottom);
+}
+
 .now-playing-bar {
     padding: 0.5rem 1rem;
 }

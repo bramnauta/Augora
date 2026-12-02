@@ -99,6 +99,11 @@ if (app.Environment.IsDevelopment())
 // The app itself is public; it asks the API who is logged in.
 app.MapStaticAssets().AllowAnonymous();
 
+// The Cast receiver page: the Chromecast loads it itself, without a login.
+var receiverPage = Path.Combine(AppContext.BaseDirectory, "Receiver", "index.html");
+app.MapGet("/receiver", () => Results.Redirect("/receiver/")).AllowAnonymous();
+app.MapGet("/receiver/", () => Results.File(receiverPage, "text/html")).AllowAnonymous();
+
 app.MapDefaultEndpoints();
 app.MapAuthEndpoints();
 app.MapUserEndpoints();

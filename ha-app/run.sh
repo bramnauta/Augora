@@ -17,6 +17,7 @@ opt Providers__TuneIn__Username tunein_username
 opt Augora__StreamBaseUrl stream_base_url
 opt Augora__PublicBaseUrl public_base_url
 opt Augora__LastFmApiKey lastfm_api_key
+opt Players__GoogleCast__ReceiverAppId cast_receiver_app_id
 
 # A boolean, so "false" must come through (the opt helper skips it).
 if [ "$(jq -r '.advertise_mdns' "$OPTIONS" 2>/dev/null || true)" = "false" ]; then

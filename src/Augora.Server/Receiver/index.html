@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="utf-8">
+    <title>Augora</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+    <style>
+        html, body { margin: 0; height: 100%; background: #121212; color: #fff; font-family: Roboto, Arial, sans-serif; overflow: hidden; }
+        cast-media-player {
+            --background-color: #121212;
+            --progress-color: #bb86fc;
+            --playback-logo-image: none;
+            --splash-image: none;
+            --splash-color: #121212;
+            --font-family: Roboto, Arial, sans-serif;
+        }
+        #idle { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 4vw; letter-spacing: .3em; color: #bb86fc; }
+        body.playing #idle { display: none; }
+    </style>
+</head>
+<body>
+    <div id="idle">AUGORA</div>
+    <cast-media-player></cast-media-player>
+    <script>
+        // Augora's Cast receiver: the standard Cast player UI in Augora's colours. The server loads the stream with
+        // title, artist and artwork, so no custom messages are needed.
+        const context = cast.framework.CastReceiverContext.getInstance();
+        const player = context.getPlayerManager();
+
+        player.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, () => document.body.classList.add('playing'));
+        player.addEventListener(cast.framework.events.EventType.MEDIA_FINISHED, () => document.body.classList.remove('playing'));
+        player.addEventListener(cast.framework.events.EventType.PLAYER_STATE_CHANGED, event => {
+            if (event.state === 'IDLE') {
+                document.body.classList.remove('playing');
+            }
+        });
+
+        const options = new cast.framework.CastReceiverOptions();
+        options.disableIdleTimeout = false;
+        options.maxInactivity = 3600;
+        context.start(options);
+    </script>
+</body>
+</html>

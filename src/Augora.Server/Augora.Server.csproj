@@ -19,6 +19,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The Google Cast receiver page, served at /receiver/ (registered in the Cast SDK Developer Console). -->
+    <Content Include="Receiver\index.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Augora.Tests" />
   </ItemGroup>
 

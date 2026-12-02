@@ -9,7 +9,8 @@
 <RadzenStack Gap="0.25rem">
     @foreach (var item in Items)
     {
-        <RadzenStack @key="item.Uri" Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.75rem" class="media-row"
+        @* No @key: the same uri can legitimately appear twice (a track twice in a playlist), and rows hold no state. *@
+        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.75rem" class="media-row"
                      @onclick="@(() => OpenAsync(item))">
             <MediaImage Url="@item.ImageUrl" Icon="@TypeIcon(item.Type)" />
             <RadzenStack Gap="0" class="ellipsis" Style="flex: 1;">

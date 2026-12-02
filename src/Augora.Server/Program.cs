@@ -101,8 +101,8 @@ app.MapStaticAssets().AllowAnonymous();
 
 // The Cast receiver page: the Chromecast loads it itself, without a login.
 var receiverPage = Path.Combine(AppContext.BaseDirectory, "Receiver", "index.html");
-app.MapGet("/receiver", () => Results.Redirect("/receiver/")).AllowAnonymous();
-app.MapGet("/receiver/", () => Results.File(receiverPage, "text/html")).AllowAnonymous();
+// One route: the router treats /receiver and /receiver/ as the same path, so two would be ambiguous.
+app.MapGet("/receiver", () => Results.File(receiverPage, "text/html")).AllowAnonymous();
 
 app.MapDefaultEndpoints();
 app.MapAuthEndpoints();

@@ -1,9 +1,5 @@
 # Changelog
 
-## 0.3.6
-
-- The Augora Cast receiver now has its own now-playing screen on TVs and Nest Hubs: large cover on a blurred background, title, artist and progress.
-
 ## 0.3.5
 
 - Fixed the Augora Cast receiver crashing before it started, which left devices on a loading spinner.

@@ -96,7 +96,7 @@ Gebruik daarvoor een JDK 17 of 21 als `JAVA_HOME` (niet 25) en een Android SDK m
 Installeren van de telefoon-app op een Android-toestel met USB-debugging:
 
 ```bash
-dotnet build src/Augora.Mobile -f net10.0-android -t:Install -c Release
+dotnet build src/Augora.Mobile -f net11.0-android -t:Install -c Release
 ```
 
 De iOS-app bouwen kan alleen op een Mac (of vanuit Visual Studio, gekoppeld aan een Mac) met Xcode en de
@@ -105,7 +105,7 @@ De iOS-app bouwen kan alleen op een Mac (of vanuit Visual Studio, gekoppeld aan 
 Developer-account verloopt na 7 dagen.
 
 ```bash
-dotnet build src/Augora.Mobile -f net10.0-ios -c Release
+dotnet build src/Augora.Mobile -f net11.0-ios -c Release
 ```
 
 Beperking op iOS: er is geen service die op de achtergrond blijft draaien. Zolang er iets speelt blijft de
@@ -212,7 +212,7 @@ De data bevat `podcastUri`, `podcastTitle`, `episodeUri` (te gebruiken als `medi
 
 ## Ontwikkelen
 
-Vereist: .NET SDK 10.0.400+, Docker (optioneel).
+Vereist: .NET SDK 11.0.100+, Docker (optioneel).
 
 ```bash
 dotnet run --project src/Augora.AppHost

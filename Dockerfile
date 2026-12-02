@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Multi-arch: docker buildx build --platform linux/amd64,linux/arm64 -t augora .
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 ARG TARGETARCH
 WORKDIR /src
 
@@ -26,7 +26,7 @@ COPY src/ src/
 RUN dotnet publish src/Augora.Server/Augora.Server.csproj -c Release -a $TARGETARCH --no-restore -o /app
 
 # go-librespot decodes Spotify; one daemon runs per linked account.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS librespot
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS librespot
 ARG TARGETARCH
 ARG LIBRESPOT_VERSION=v0.10.5
 RUN case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=arm64 ;; *) echo "Unsupported architecture $TARGETARCH" >&2; exit 1 ;; esac \
@@ -34,7 +34,7 @@ RUN case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=arm64 ;; *) echo "Un
     && curl -fsSL "https://github.com/devgianlu/go-librespot/releases/download/${LIBRESPOT_VERSION}/go-librespot_linux_${arch}.tar.gz" \
        | tar -xz -C /librespot
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 
 # ffmpeg encodes Spotify audio; go-librespot only links libasound dynamically. Spotify Soloist is not bundled (Spotify
 # does not allow redistributing it): Augora downloads it when chosen. It needs libatomic and plays into a

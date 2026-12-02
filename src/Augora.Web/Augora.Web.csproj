@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
 
   <PropertyGroup>
+    <!-- BL0016: JS interop after a Blazor Server circuit drops (WebAssembly has no circuit). BL0013: false positive, the provider itself raises AuthenticationStateChanged. -->
+    <NoWarn>$(NoWarn);BL0016;BL0013</NoWarn>
     <!-- Needed to switch between nl and en at runtime -->
     <BlazorWebAssemblyLoadAllGlobalizationData>true</BlazorWebAssemblyLoadAllGlobalizationData>
   </PropertyGroup>

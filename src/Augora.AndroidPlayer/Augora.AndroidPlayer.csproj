@@ -3,7 +3,7 @@
   <!-- The native Android player (foreground service, MediaPlayer, media session, notification), shared by the
        phone/tablet app (Augora.Mobile) and the Android TV app (Augora.AndroidTv). -->
   <PropertyGroup>
-    <TargetFramework>net10.0-android</TargetFramework>
+    <TargetFramework>net11.0-android</TargetFramework>
     <!-- Android 8.0: notification channels and audio focus requests. -->
     <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
     <RootNamespace>Augora.AndroidPlayer</RootNamespace>

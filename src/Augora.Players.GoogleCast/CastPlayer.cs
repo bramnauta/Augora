@@ -182,7 +182,28 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IAsyncDispo
         try
         {
             var client = _client ?? throw new AugoraException(ErrorCodes.PlayerUnavailable, $"'{Name}' is not connected.", 409);
-            await command(client).WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
+            try
+            {
+                await command(client).WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
+            }
+            catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
+            {
+                // The connection died without us noticing (broken pipe): drop it, wait for the connection loop to
+                // reconnect and try the command once more on the fresh connection.
+                _logger.LogInformation(ex, "Connection to Cast device {Name} was lost, reconnecting", Name);
+                await DisconnectAsync();
+                client = await WaitForClientAsync(TimeSpan.FromSeconds(15), cancellationToken)
+                    ?? throw new AugoraException(ErrorCodes.PlayerUnavailable, $"'{Name}' is not connected.", 409, ex);
+                try
+                {
+                    await command(client).WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
+                }
+                catch (Exception retry) when (retry is IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
+                {
+                    await DisconnectAsync();
+                    throw new AugoraException(ErrorCodes.PlaybackFailed, $"'{Name}' lost the connection.", 502, retry);
+                }
+            }
         }
         catch (TimeoutException ex)
         {
@@ -192,6 +213,22 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IAsyncDispo
         {
             _commandLock.Release();
         }
+    }
+
+    private async Task<ChromecastClient?> WaitForClientAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (_client is { } client)
+            {
+                return client;
+            }
+
+            await Task.Delay(250, cancellationToken);
+        }
+
+        return _client;
     }
 
     private async Task RunConnectionLoopAsync(CancellationToken cancellationToken)

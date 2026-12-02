@@ -14,6 +14,8 @@ SIGNAL_NEW_PLAYER = "augora_new_player_{}"
 EVENT_NEW_PODCAST_EPISODE = "augora_new_podcast_episode"
 
 SERVICE_ANNOUNCE = "announce"
+SERVICE_TRANSFER = "transfer"
+ATTR_TARGET_PLAYER = "target_player"
 ATTR_MEDIA_ID = "media_id"
 ATTR_VOLUME_LEVEL = "volume_level"
 ATTR_RESUME = "resume"

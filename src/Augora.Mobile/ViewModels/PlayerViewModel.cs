@@ -148,6 +148,13 @@ public sealed partial class PlayerViewModel : ObservableObject
 
     public Task SelectPlayerAsync(PlayerRow row) => _store!.SelectPlayerAsync(row.Id);
 
+    /// <summary>Moves what plays to <paramref name="row"/>: queue and position go along, and it becomes the selected player.</summary>
+    public Task TransferAsync(PlayerRow row) => RunAsync(async () =>
+    {
+        await _app.Api.TransferAsync(_store!.SelectedPlayerId!, row.Id);
+        await _store.SelectPlayerAsync(row.Id);
+    });
+
     private async Task RunAsync(Func<Task> action)
     {
         if (_store?.SelectedPlayerId is null)

@@ -3,18 +3,23 @@ using Augora.Core;
 using Augora.Core.Players;
 using Microsoft.Extensions.Logging;
 using Sharpcaster;
+using Sharpcaster.Channels;
+using Sharpcaster.Interfaces;
 using Sharpcaster.Models.ChromecastStatus;
 using Sharpcaster.Models.Media;
 
 namespace Augora.Players.GoogleCast;
 
 /// <summary>
-/// A Google Cast device or group, played through the Default Media Receiver.
+/// A Google Cast device or group, played through Augora's receiver (or another receiver app, see <see cref="GoogleCastOptions.ReceiverAppId"/>).
 /// Keeps a connection open so status changes (also from other apps) are visible immediately.
 /// </summary>
-internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IAsyncDisposable
+internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPlayer, IAsyncDisposable
 {
     private const string Backdrop = "E8C28D3C";
+
+    /// <summary>The channel between Augora and its receiver page: now playing and button state out, button presses in.</summary>
+    private const string ReceiverNamespace = "urn:x-cast:com.nauralta.augora";
 
     private readonly ILogger _logger;
     private readonly ILoggerFactory _loggerFactory;
@@ -37,6 +42,10 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IAsyncDispo
     private readonly System.Diagnostics.Stopwatch _sinceMediaStatus = new();
     private Timer? _segmentTimer;
     private string? _shownItem;
+
+    // The item the receiver page shows (the media it was loaded with, or what Augora told it since) and the one that plays now.
+    private string? _sentItem;
+    private (string Uri, string Title, string? Artist, string? Image)? _playingItem;
 
     /// <param name="receiverAppId">The Cast receiver app to play in; its name is what the device shows.</param>
     public CastPlayer(CastDevice device, TimeSpan reconnectInterval, string receiverAppId, ILoggerFactory loggerFactory)
@@ -77,6 +86,8 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IAsyncDispo
 
     public event EventHandler<PlaybackEndedEventArgs>? PlaybackEnded;
 
+    public event EventHandler<ReceiverCommand>? ReceiverCommand;
+
     public void Start() => _connectionLoop ??= Task.Run(() => RunConnectionLoopAsync(_stopping.Token));
 
     /// <summary>The device moved (new IP or port after a DHCP renewal); reconnect to the new address.</summary>
@@ -106,6 +117,7 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IAsyncDispo
                 _current = media;
                 _endedMediaSession = null;
                 _segments.Reset(media);
+                _sentItem = media.ItemUri;
             }
 
             // A continuous stream changes item without the device knowing: check once a second which one plays.
@@ -244,6 +256,7 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IAsyncDispo
                 client.MediaChannel.StatusChanged += (_, status) => OnMediaStatus(status);
 
                 var status = await client.ConnectChromecast(Device.ToReceiver()).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+                RegisterReceiverChannel(client);
                 _client = client;
                 _logger.LogInformation("Connected to Cast device {Name} at {Host}:{Port}", Name, Device.Host, Device.Port);
                 OnReceiverStatus(status);
@@ -334,12 +347,109 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IAsyncDispo
 
     private void UpdateStatus()
     {
+        (string Uri, string Title, string? Artist, string? Image)? toShow = null;
         lock (_stateLock)
         {
             _status = BuildStatus();
+
+            // A continuous stream changes item without the device knowing: tell the receiver page what plays now.
+            if (_playingItem is { } playing && playing.Uri != _sentItem)
+            {
+                _sentItem = playing.Uri;
+                toShow = playing;
+            }
         }
 
         StatusChanged?.Invoke(this, EventArgs.Empty);
+        if (toShow is { } item)
+        {
+            _ = SendToReceiverAsync(new Dictionary<string, object?>
+            {
+                ["type"] = "nowPlaying",
+                ["uri"] = item.Uri,
+                ["title"] = item.Title,
+                ["artist"] = item.Artist,
+                ["image"] = item.Image,
+            });
+        }
+    }
+
+    public Task SendReceiverStateAsync(ReceiverState state, CancellationToken cancellationToken) =>
+        SendToReceiverAsync(new Dictionary<string, object?>
+        {
+            ["type"] = "state",
+            ["shuffle"] = state.Shuffle,
+            ["repeat"] = state.Repeat.ToString(),
+            ["players"] = state.Players.Select(p => new Dictionary<string, object?> { ["id"] = p.Id, ["name"] = p.Name, ["kind"] = p.Kind.ToString() }).ToList(),
+        });
+
+    private async Task SendToReceiverAsync(Dictionary<string, object?> message)
+    {
+        ChromecastClient? client;
+        string? transportId;
+        lock (_stateLock)
+        {
+            client = _client;
+            var app = _receiverStatus?.Application;
+            transportId = app?.AppId == _receiverAppId ? app.TransportId : null;
+        }
+
+        if (client is null || transportId is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await client.SendAsync(_logger, ReceiverNamespace, System.Text.Json.JsonSerializer.Serialize(message), transportId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Sending {Type} to the receiver of {Name} failed", message["type"], Name);
+        }
+    }
+
+    private void OnReceiverMessage(string payload)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            if (root.TryGetProperty("type", out var type) && type.GetString() == "command" && root.TryGetProperty("action", out var action) && action.GetString() is { } name)
+            {
+                var target = root.TryGetProperty("target", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString() : null;
+                ReceiverCommand?.Invoke(this, new ReceiverCommand(name, target));
+            }
+        }
+        catch (System.Text.Json.JsonException ex)
+        {
+            _logger.LogDebug(ex, "Ignoring a malformed message from the receiver of {Name}", Name);
+        }
+    }
+
+    /// <summary>
+    /// Makes the client listen to the receiver page's channel. Sharpcaster has no public way to add a channel, so it is put
+    /// in its list; when that fails the buttons on the receiver do not work, and everything else does.
+    /// </summary>
+    private void RegisterReceiverChannel(ChromecastClient client)
+    {
+        try
+        {
+            var channel = new ReceiverChannel(_loggerFactory.CreateLogger("Augora.CastReceiver"), OnReceiverMessage) { Client = client };
+            var field = typeof(ChromecastClient).GetField("<Channels>k__BackingField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException("Sharpcaster has no channel list.");
+            var channels = (IEnumerable<IChromecastChannel>)field.GetValue(client)!;
+            field.SetValue(client, channels.Append(channel).ToList());
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Reflection.TargetException or InvalidCastException or NullReferenceException)
+        {
+            _logger.LogWarning(ex, "The buttons on the receiver of {Name} will not work", Name);
+        }
+    }
+
+    private sealed class ReceiverChannel(ILogger logger, Action<string> onMessage) : ChromecastChannel(ReceiverNamespace, logger, false)
+    {
+        public override void OnMessageReceived(string messagePayload, string type) => onMessage(messagePayload);
     }
 
     private PlayerStatus BuildStatus()
@@ -378,6 +488,7 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IAsyncDispo
             }
 
             _shownItem = current.ItemUri;
+            _playingItem = (current.ItemUri, current.Title, current.Subtitle, current.ImageUrl);
             nowPlaying = new NowPlayingDto(
                 current.ItemUri,
                 current.Title,

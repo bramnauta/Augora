@@ -6,40 +6,169 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
     <style>
+        :root { --accent: #bb86fc; }
         html, body { margin: 0; height: 100%; background: #121212; color: #fff; font-family: Roboto, Arial, sans-serif; overflow: hidden; }
         cast-media-player {
             --background-color: #121212;
-            --progress-color: #bb86fc;
+            --progress-color: var(--accent);
             --playback-logo-image: none;
             --splash-image: none;
             --splash-color: #121212;
             --font-family: Roboto, Arial, sans-serif;
         }
-        #idle { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 4vw; letter-spacing: .3em; color: #bb86fc; }
+        #idle { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 4vw; letter-spacing: .3em; color: var(--accent); }
         body.playing #idle { display: none; }
+
+        /* Buttons, for devices with a touch screen (Nest Hub): the stream can be controlled and moved from there. */
+        #controls { position: fixed; top: 2.5vh; right: 2.5vw; z-index: 10; display: none; gap: 1.2vw; }
+        body.playing.touch #controls { display: flex; }
+        .button { width: 9vh; height: 9vh; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .12); color: #fff; display: flex; align-items: center; justify-content: center; padding: 0; position: relative; }
+        .button:active { background: rgba(255, 255, 255, .28); }
+        .button svg { width: 55%; height: 55%; fill: currentColor; }
+        .button.on { color: var(--accent); background: rgba(187, 134, 252, .22); }
+        .button .one { position: absolute; font-size: 2.4vh; font-weight: 700; display: none; }
+        .button.one-mode .one { display: block; }
+
+        #picker { position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; background: rgba(18, 18, 18, .96); padding: 5vh 6vw; }
+        #picker.open { display: flex; }
+        #picker h1 { margin: 0 0 3vh; font-size: 5vh; font-weight: 500; display: flex; justify-content: space-between; align-items: center; }
+        #picker .close { font-size: 4vh; background: none; border: 0; color: #bbb; padding: 1vh 2vw; }
+        #targets { overflow-y: auto; display: flex; flex-direction: column; gap: 1.5vh; }
+        .target { text-align: left; font-size: 4.2vh; color: #fff; background: rgba(255, 255, 255, .1); border: 0; border-radius: 1.5vh; padding: 2.4vh 2.5vw; }
+        .target:active { background: rgba(187, 134, 252, .35); }
+        .target small { display: block; margin-top: .4vh; font-size: 2.6vh; color: #aaa; }
+        #empty { font-size: 3.4vh; color: #aaa; }
     </style>
 </head>
 <body>
     <div id="idle">AUGORA</div>
     <cast-media-player></cast-media-player>
+
+    <div id="controls">
+        <button class="button" id="previous" aria-label="Vorige"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
+        <button class="button" id="next" aria-label="Volgende"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+        <button class="button" id="shuffle" aria-label="Willekeurig"><svg viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg></button>
+        <button class="button" id="repeat" aria-label="Herhalen"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg><span class="one">1</span></button>
+        <button class="button" id="move" aria-label="Verplaats"><svg viewBox="0 0 24 24"><path d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg></button>
+    </div>
+
+    <div id="picker">
+        <h1><span>Verplaats naar</span><button class="close" id="closePicker">Sluiten</button></h1>
+        <div id="targets"></div>
+        <div id="empty" hidden>Geen andere spelers beschikbaar.</div>
+    </div>
+
     <script>
-        // Augora's Cast receiver: the standard Cast player UI in Augora's colours. The server loads the stream with
-        // title, artist and artwork, so no custom messages are needed.
+        // Augora's Cast receiver: the standard Cast player, plus buttons that talk to Augora over a custom channel.
+        // Augora sends what plays now (a continuous stream changes item without the device knowing) and what the
+        // buttons show; the buttons send commands back.
+        const NAMESPACE = 'urn:x-cast:com.nauralta.augora';
+        const $ = id => document.getElementById(id);
         const context = cast.framework.CastReceiverContext.getInstance();
         const player = context.getPlayerManager();
-
         const events = cast.framework.events.EventType;
-        player.addEventListener(events.PLAYER_LOAD_COMPLETE, () => document.body.classList.add('playing'));
-        player.addEventListener(events.MEDIA_FINISHED, () => document.body.classList.remove('playing'));
-        player.addEventListener(events.MEDIA_STATUS, event => {
+
+        let targets = [];
+
+        function send(action, target) {
+            try {
+                context.sendCustomMessage(NAMESPACE, undefined, { type: 'command', action: action, target: target });
+            } catch (error) {
+                // Not connected to the device yet; a sender that connects later asks again.
+                console.warn('Could not send ' + action + ': ' + error);
+            }
+        }
+
+        // The title, artist and cover of the item that plays now.
+        function applyNowPlaying(message) {
+            const info = player.getMediaInformation();
+            if (!info) {
+                return;
+            }
+
+            info.metadata = info.metadata || new cast.framework.messages.MusicTrackMediaMetadata();
+            info.metadata.title = message.title || '';
+            info.metadata.artist = message.artist || '';
+            info.metadata.images = message.image ? [new cast.framework.messages.Image(message.image)] : [];
+            player.setMediaInformation(info, true);
+        }
+
+        function applyState(message) {
+            $('shuffle').classList.toggle('on', !!message.shuffle);
+            $('repeat').classList.toggle('on', message.repeat === 'All' || message.repeat === 'One');
+            $('repeat').classList.toggle('one-mode', message.repeat === 'One');
+            targets = message.players || [];
+        }
+
+        function openPicker() {
+            const list = $('targets');
+            list.textContent = '';
+            targets.forEach(target => {
+                const button = document.createElement('button');
+                button.className = 'target';
+                button.textContent = target.name;
+                const kind = document.createElement('small');
+                kind.textContent = target.kind === 'DeviceGroup' || target.kind === 'SyncGroup' ? 'Groep' : target.kind === 'Tv' ? 'Tv' : 'Speaker';
+                button.appendChild(kind);
+                button.addEventListener('click', () => { closePicker(); send('transfer', target.id); });
+                list.appendChild(button);
+            });
+            $('empty').hidden = targets.length > 0;
+            $('picker').classList.add('open');
+        }
+
+        function closePicker() {
+            $('picker').classList.remove('open');
+        }
+
+        $('previous').addEventListener('click', () => send('previous'));
+        $('next').addEventListener('click', () => send('next'));
+        $('shuffle').addEventListener('click', () => send('shuffle'));
+        $('repeat').addEventListener('click', () => send('repeat'));
+        $('move').addEventListener('click', openPicker);
+        $('closePicker').addEventListener('click', closePicker);
+
+        if (navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches || location.search.includes('controls')) {
+            document.body.classList.add('touch');
+        }
+
+        // An unknown event name throws; that must never stop the receiver from starting.
+        function listen(name, handler) {
+            if (events[name] === undefined) {
+                console.warn('Unknown Cast event ' + name);
+                return;
+            }
+
+            player.addEventListener(events[name], handler);
+        }
+
+        listen('PLAYER_LOAD_COMPLETE', () => document.body.classList.add('playing'));
+        listen('MEDIA_FINISHED', () => { document.body.classList.remove('playing'); closePicker(); });
+        listen('MEDIA_STATUS', event => {
             if (event.mediaStatus && event.mediaStatus.playerState === 'IDLE') {
                 document.body.classList.remove('playing');
+                closePicker();
             }
         });
+
+        context.addCustomMessageListener(NAMESPACE, event => {
+            const message = event.data || {};
+            if (message.type === 'nowPlaying') {
+                applyNowPlaying(message);
+            } else if (message.type === 'state') {
+                applyState(message);
+            }
+        });
+
+        // Augora asks for the button state once it is connected.
+        context.addEventListener(cast.framework.system.EventType.READY, () => send('hello'));
+        context.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => send('hello'));
 
         const options = new cast.framework.CastReceiverOptions();
         options.disableIdleTimeout = false;
         options.maxInactivity = 3600;
+        options.customNamespaces = {};
+        options.customNamespaces[NAMESPACE] = cast.framework.system.MessageType.JSON;
         context.start(options);
     </script>
 </body>

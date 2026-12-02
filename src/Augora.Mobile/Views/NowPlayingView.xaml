@@ -14,6 +14,12 @@
                 <v:Icon Kind="Down" WidthRequest="28" HeightRequest="28" />
             </Grid>
             <Label Grid.Column="1" x:Name="PlayingOnLabel" Style="{StaticResource Secondary}" HorizontalTextAlignment="Center" VerticalOptions="Center" />
+            <Grid Grid.Column="2" BackgroundColor="Transparent">
+                <Grid.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnMove" />
+                </Grid.GestureRecognizers>
+                <v:Icon Kind="Speaker" Fill="{StaticResource Accent}" WidthRequest="24" HeightRequest="24" />
+            </Grid>
         </Grid>
 
         <Border Grid.Row="1" BackgroundColor="{StaticResource Surface}" StrokeThickness="0" StrokeShape="RoundRectangle 12"

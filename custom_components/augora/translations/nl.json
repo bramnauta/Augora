@@ -59,6 +59,16 @@
           "description": "Na de omroep verdergaan met wat speelde, vanaf het punt van onderbreking."
         }
       }
+    },
+    "transfer": {
+      "name": "Verplaatsen",
+      "description": "Verplaatst wat er speelt (wachtrij, positie, willekeurig en herhalen) naar een andere speaker of groep. De speler waarvan je verplaatst stopt.",
+      "fields": {
+        "target_player": {
+          "name": "Doelspeler",
+          "description": "De speler of groep die het overneemt."
+        }
+      }
     }
   }
 }

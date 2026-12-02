@@ -56,6 +56,12 @@ internal static class PlayerEndpoints
         players.MapPost("/{id}/next", (string id, QueueManager queues, CancellationToken ct) => queues.NextAsync(id, ct));
         players.MapPost("/{id}/previous", (string id, QueueManager queues, CancellationToken ct) => queues.PreviousAsync(id, ct));
 
+        players.MapPost("/{id}/transfer", (string id, TransferRequest request, QueueManager queues, CancellationToken ct) =>
+                queues.TransferAsync(id, request.TargetPlayerId, ct))
+            .WithSummary("Move what plays to another player or group.")
+            .WithDescription("The queue, position, shuffle and repeat move with it; the player stops and its queue is emptied. The target "
+                + "may be a group that contains the player. Returns the queue of the target.");
+
         players.MapPost("/{id}/seek", (string id, SeekRequest request, QueueManager queues, CancellationToken ct) =>
                 double.IsFinite(request.PositionSeconds)
                     ? queues.SeekAsync(id, TimeSpan.FromSeconds(request.PositionSeconds), ct)

@@ -101,6 +101,9 @@ public sealed record PlayRequest(
 /// <param name="ContentType">Defaults to <c>audio/mpeg</c>.</param>
 public sealed record AnnounceRequest(string Url, double? Volume = null, bool Resume = true, string? ContentType = null);
 
+/// <param name="TargetPlayerId">The player or group that takes over what plays.</param>
+public sealed record TransferRequest(string TargetPlayerId);
+
 public sealed record VolumeRequest(double Level);
 
 public sealed record MuteRequest(bool Muted);

@@ -1,4 +1,6 @@
 @inject ApiClient Api
+@inject PlayerStore Store
+@inject DialogService Dialogs
 @inject NotificationService Notifications
 @inject IStringLocalizer<Strings> L
 
@@ -21,6 +23,9 @@
     <RadzenButton Icon="skip_next" Variant="Variant.Text" ButtonStyle="ButtonStyle.Base" Disabled="@(!Player.Available)"
                   Click="@(() => Run(() => Api.NextAsync(Player.Id)))" title="@L["Next"]" />
 
+    <RadzenButton Icon="cast" Variant="Variant.Text" ButtonStyle="ButtonStyle.Base" Disabled="@(!Player.Available || Player.State == PlaybackState.Idle)"
+                  Click="MoveAsync" title="@L["Move"]" />
+
     <RadzenButton Icon="@(Player.Muted ? "volume_off" : "volume_up")" Variant="Variant.Text" ButtonStyle="ButtonStyle.Base" Disabled="@(!Player.Available)"
                   Click="@(() => Run(() => Api.SetMutedAsync(Player.Id, !Player.Muted)))" title="@(Player.Muted ? L["Unmute"] : L["Mute"])" />
     <RadzenSlider TValue="int" Min="0" Max="100" Value="@((int)Math.Round(Player.Volume * 100))" Disabled="@(!Player.Available)"
@@ -30,6 +35,22 @@
 @code {
     [Parameter, EditorRequired]
     public PlayerDto Player { get; set; } = default!;
+
+    private async Task MoveAsync()
+    {
+        var target = await Dialogs.OpenAsync<TransferDialog>(L["MoveTitle"],
+            new Dictionary<string, object?> { [nameof(TransferDialog.SourceId)] = Player.Id }) as string;
+        if (target is null)
+        {
+            return;
+        }
+
+        await Run(async () =>
+        {
+            await Api.TransferAsync(Player.Id, target);
+            await Store.SelectPlayerAsync(target);
+        });
+    }
 
     private async Task Run(Func<Task> action)
     {

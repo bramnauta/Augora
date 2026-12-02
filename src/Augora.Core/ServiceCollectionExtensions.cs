@@ -23,6 +23,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<GroupMembership>();
         services.AddHostedService(sp => sp.GetRequiredService<PlayerManager>());
         services.AddSingleton<QueueManager>();
+        services.AddSingleton<ReceiverBridge>();
+        services.AddHostedService(sp => sp.GetRequiredService<ReceiverBridge>());
         services.AddSingleton<PlaybackProgressTracker>();
         services.AddHostedService(sp => sp.GetRequiredService<PlaybackProgressTracker>());
         services.AddSingleton<LastFmClient>();

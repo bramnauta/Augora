@@ -48,10 +48,11 @@ fun MainScreen(app: AugoraApp) {
     val folders = remember { mutableStateListOf<Folder>() }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showPlayers by remember { mutableStateOf(false) }
+    var showMove by remember { mutableStateOf(false) }
 
     val open: (MediaItem) -> Unit = { folders.add(Folder(it.uri, it.name)) }
 
-    BackHandler(enabled = folders.isNotEmpty() && !showNowPlaying && !showPlayers) { folders.removeLast() }
+    BackHandler(enabled = folders.isNotEmpty() && !showNowPlaying && !showPlayers && !showMove) { folders.removeLast() }
 
     Box(Modifier.fillMaxSize().background(Background)) {
         Column(Modifier.fillMaxSize()) {
@@ -87,9 +88,10 @@ fun MainScreen(app: AugoraApp) {
         }
 
         if (showNowPlaying) {
-            NowPlayingScreen(app, onClose = { showNowPlaying = false }, onPickPlayer = { showPlayers = true })
+            NowPlayingScreen(app, onClose = { showNowPlaying = false }, onPickPlayer = { showPlayers = true }, onMove = { showMove = true })
         }
-        if (showPlayers) PlayerPicker(app) { showPlayers = false }
+        if (showPlayers) PlayerPicker(app, move = false) { showPlayers = false }
+        if (showMove) PlayerPicker(app, move = true) { showMove = false }
     }
 }
 
@@ -125,16 +127,16 @@ private fun PlayerBar(app: AugoraApp, onOpen: () -> Unit, onPickPlayer: () -> Un
     }
 }
 
-/** Where music plays: this TV or another player. */
+/** Where music plays: this TV or another player. With [move] the stream that plays goes to the player that is chosen. */
 @Composable
-private fun PlayerPicker(app: AugoraApp, onClose: () -> Unit) {
+private fun PlayerPicker(app: AugoraApp, move: Boolean, onClose: () -> Unit) {
     val players by app.live.players.collectAsState()
     val selectedId by app.live.selectedId.collectAsState()
     val scope = rememberCoroutineScope()
     val own = app.session.devicePlayerId
 
     val rows = players.values
-        .filter { it.available || it.id == selectedId }
+        .filter { if (move) it.available && it.id != selectedId else it.available || it.id == selectedId }
         .sortedWith(compareByDescending<com.nauralta.augora.tv.data.Player> { it.id == own }.thenBy { it.name.lowercase() })
 
     Dialog(onDismissRequest = onClose) {
@@ -142,15 +144,21 @@ private fun PlayerPicker(app: AugoraApp, onClose: () -> Unit) {
             Modifier.clip(RoundedCornerShape(16.dp)).background(Surface).padding(24.dp).width(600.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(S.playOn, style = MaterialTheme.typography.titleLarge)
-            if (rows.none { it.id == own }) {
+            Text(if (move) S.moveTo else S.playOn, style = MaterialTheme.typography.titleLarge)
+            if (!move && rows.none { it.id == own }) {
                 // The own player registers a moment after the app starts.
                 Text(S.thisTv(app.session.deviceName), color = TextSecondary)
             }
             rows.forEach { player ->
                 Card(
                     onClick = {
-                        scope.launch { app.live.select(player.id) }
+                        scope.launch {
+                            if (move) {
+                                runCatching { app.api.transfer(selectedId, player.id) }.onSuccess { app.live.select(player.id) }
+                            } else {
+                                app.live.select(player.id)
+                            }
+                        }
                         onClose()
                     },
                     modifier = Modifier.fillMaxWidth(),

@@ -59,6 +59,16 @@
           "description": "Continue what was playing, from where it was interrupted, after the announcement."
         }
       }
+    },
+    "transfer": {
+      "name": "Move",
+      "description": "Moves what plays (queue, position, shuffle and repeat) to another speaker or group. The player you move from stops.",
+      "fields": {
+        "target_player": {
+          "name": "Target player",
+          "description": "The player or group that takes over."
+        }
+      }
     }
   }
 }

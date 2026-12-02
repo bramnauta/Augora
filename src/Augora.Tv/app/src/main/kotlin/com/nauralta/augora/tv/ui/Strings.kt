@@ -39,6 +39,8 @@ object S {
     )
 
     val playOn get() = t("Afspelen op", "Play on")
+    val moveTo get() = t("Verplaats naar", "Move to")
+    val move get() = t("Verplaats", "Move")
     fun thisTv(name: String) = t("Deze tv ($name)", "This TV ($name)")
     val unavailable get() = t("Niet beschikbaar", "Unavailable")
     fun playingOn(player: String) = t("Speelt op $player", "Playing on $player")

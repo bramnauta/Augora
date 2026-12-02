@@ -23,3 +23,17 @@ announce:
       default: true
       selector:
         boolean:
+
+transfer:
+  target:
+    entity:
+      integration: augora
+      domain: media_player
+  fields:
+    target_player:
+      required: true
+      example: media_player.living_room
+      selector:
+        entity:
+          integration: augora
+          domain: media_player

@@ -144,6 +144,17 @@ public sealed class PlayerQueue(string playerId)
         return true;
     }
 
+    /// <summary>Takes over the items, position and settings of <paramref name="other"/>.</summary>
+    public void CopyFrom(PlayerQueue other)
+    {
+        _items.Clear();
+        _items.AddRange(other._items);
+        CurrentIndex = other.CurrentIndex;
+        Shuffle = other.Shuffle;
+        Repeat = other.Repeat;
+        Autoplay = other.Autoplay;
+    }
+
     public void Clear()
     {
         _items.Clear();

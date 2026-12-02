@@ -22,7 +22,7 @@ from homeassistant.components.media_player import (
 from homeassistant.components.media_player.browse_media import async_process_play_media_url
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, entity_platform
+from homeassistant.helpers import config_validation as cv, entity_platform, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -34,10 +34,12 @@ from .const import (
     ATTR_AUTOPLAY,
     ATTR_MEDIA_ID,
     ATTR_RESUME,
+    ATTR_TARGET_PLAYER,
     ATTR_VOLUME_LEVEL,
     DOMAIN,
     ERROR_NO_FREE_SPOTIFY_ACCOUNT,
     SERVICE_ANNOUNCE,
+    SERVICE_TRANSFER,
     SIGNAL_NEW_PLAYER,
     SIGNAL_PLAYER_UPDATED,
     SIGNAL_QUEUE_UPDATED,
@@ -91,6 +93,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AugoraConfigEntry, async
             vol.Optional(ATTR_RESUME, default=True): cv.boolean,
         },
         "async_announce",
+    )
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        SERVICE_TRANSFER,
+        {vol.Required(ATTR_TARGET_PLAYER): cv.entity_id},
+        "async_transfer",
     )
 
 
@@ -281,6 +288,16 @@ class AugoraMediaPlayer(MediaPlayerEntity):
         # Speakers fetch the file themselves: it needs the address of Home Assistant (and a signature) they can reach.
         url = async_process_play_media_url(self.hass, media_id)
         await self._call(self._hub.client.announce(self._player_id, url, volume_level, resume, content_type))
+
+    async def async_transfer(self, target_player: str) -> None:
+        """Entity service augora.transfer: moves what plays here (queue, position, shuffle and repeat) to another player or group."""
+        entry_id = self._hub.entry.entry_id
+        target = er.async_get(self.hass).async_get(target_player)
+        prefix = f"{entry_id}_"
+        if target is None or target.platform != DOMAIN or not (target.unique_id or "").startswith(prefix):
+            raise HomeAssistantError(f"{target_player} is not an Augora player")
+
+        await self._call(self._hub.client.transfer(self._player_id, target.unique_id[len(prefix):]))
 
     async def async_browse_media(self, media_content_type: str | None = None, media_content_id: str | None = None) -> BrowseMedia:
         try:

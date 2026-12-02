@@ -90,6 +90,10 @@ class AugoraClient:
             body["contentType"] = content_type
         await self._request("POST", f"/api/players/{quote(player_id, safe='')}/announce", body, ANNOUNCE_TIMEOUT)
 
+    async def transfer(self, player_id: str, target_player_id: str) -> dict[str, Any]:
+        """Moves what plays (queue, position, shuffle and repeat) to another player or group; the player stops."""
+        return await self._request("POST", f"/api/players/{quote(player_id, safe='')}/transfer", {"targetPlayerId": target_player_id})
+
     async def command(self, player_id: str, command: str) -> None:
         """pause, resume, stop, next or previous."""
         await self._request("POST", f"/api/players/{quote(player_id, safe='')}/{command}")

@@ -52,6 +52,23 @@ public sealed partial class NowPlayingView : ContentView
 
     private void OnClose(object? sender, TappedEventArgs e) => CloseRequested?.Invoke();
 
+    /// <summary>Moves the stream to another player or group.</summary>
+    private async void OnMove(object? sender, TappedEventArgs e)
+    {
+        var others = _viewModel.Players.Where(p => p.Available && !p.IsSelected).ToList();
+        if (others.Count == 0)
+        {
+            await Ui.AlertAsync(Strings.MoveTo, Strings.NoOtherPlayers);
+            return;
+        }
+
+        var choice = await Ui.ChooseAsync(Strings.MoveTo, others.Select(p => p.Name).ToArray());
+        if (others.FirstOrDefault(p => p.Name == choice) is { } target)
+        {
+            await _viewModel.TransferAsync(target);
+        }
+    }
+
     private async void OnPlayPause(object? sender, TappedEventArgs e) => await _viewModel.PlayPauseAsync();
 
     private async void OnNext(object? sender, TappedEventArgs e) => await _viewModel.NextAsync();

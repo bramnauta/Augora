@@ -338,6 +338,98 @@ public sealed class QueueManager
 
     private sealed record ResumePoint(string QueueItemId, TimeSpan? Position, StreamSource? Stream);
 
+    /// <summary>
+    /// Moves what <paramref name="sourceId"/> plays to <paramref name="targetId"/>: queue, position, shuffle and repeat.
+    /// The target may be a player or a group, also one the source belongs to. The source stops and its queue is emptied.
+    /// </summary>
+    /// <remarks>
+    /// The source is stopped before the target starts: a group that contains the source would otherwise be stopped
+    /// together with it, and a Spotify account needs to be free. When the target cannot play, the source continues again.
+    /// </remarks>
+    public async Task<QueueDto> TransferAsync(string sourceId, string targetId, CancellationToken cancellationToken)
+    {
+        var source = _players.GetAvailable(sourceId);
+        var target = _players.GetAvailable(targetId);
+        if (source.Id.Equals(target.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new AugoraException(ErrorCodes.InvalidRequest, "Choose another player to move the stream to.", 400);
+        }
+
+        if (_membership.GetGroup(source.Id) is { } group)
+        {
+            throw new AugoraException(ErrorCodes.PlayerUnavailable, $"'{source.Name}' plays as a member of a group; move the group ({group}).", 409);
+        }
+
+        TransferPoint? point = null;
+        await WithQueueAsync(source.Id, (queue, _) =>
+        {
+            point = TransferPointOf(source, queue);
+            return Task.FromResult(queue.ToDto());
+        }, persist: false, cancellationToken);
+        if (point is null)
+        {
+            throw new AugoraException(ErrorCodes.PlaybackFailed, $"Nothing from the queue is playing on '{source.Name}'.", 409);
+        }
+
+        await source.StopAsync(cancellationToken);
+        await WithQueueAsync(source.Id, (queue, _) =>
+        {
+            queue.Clear();
+            return Task.FromResult(queue.ToDto());
+        }, persist: true, CancellationToken.None);
+
+        try
+        {
+            return await StartTransferAsync(target, point, source.Id, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Moving the stream from {Source} to {Target} failed; {Source} continues", source.Name, target.Name, source.Name);
+            await RestoreAsync(() => StartTransferAsync(source, point, null, CancellationToken.None), source, "playback");
+            throw;
+        }
+    }
+
+    private Task<QueueDto> StartTransferAsync(IPlayer player, TransferPoint point, string? takeoverPlayerId, CancellationToken cancellationToken) =>
+        WithQueueAsync(player.Id, async (queue, ct) =>
+        {
+            queue.CopyFrom(point.Queue);
+            queue.SetCurrent(point.Index);
+
+            // Streams that cannot seek themselves (Spotify in flow mode) restart at the position; the others are sought afterwards.
+            var restartsAt = point.Stream is ProducedStreamSource { IsSeekable: false } && point.Position is { } at ? at : TimeSpan.Zero;
+            await PlayIndexAsync(player, queue, point.Index, ct, takeoverPlayerId, restartsAt);
+            if (restartsAt == TimeSpan.Zero && point.Position is { } position && position > MinResumeSeek && player.Features.HasFlag(PlayerFeatures.Seek))
+            {
+                await player.SeekAsync(position, ct);
+            }
+
+            if (point.Paused)
+            {
+                await player.PauseAsync(ct);
+            }
+
+            return queue.ToDto();
+        }, persist: true, cancellationToken);
+
+    /// <summary>What the player plays from its queue (also when paused), or null when nothing of the queue is playing.</summary>
+    private TransferPoint? TransferPointOf(IPlayer player, PlayerQueue queue)
+    {
+        var status = player.Status;
+        if (status.State == PlaybackState.Idle || status.ExternalSource is not null || status.NowPlaying is not { } nowPlaying || queue.CurrentIndex is not { } current)
+        {
+            return null;
+        }
+
+        // Flow mode makes the next item current just before the audio gets there: continue with the item that is heard.
+        var index = Enumerable.Range(0, current + 1).Reverse().Where(i => queue.Items[i].Item.Ref.ToString() == nowPlaying.ItemUri).Cast<int?>().FirstOrDefault() ?? current;
+        var copy = new PlayerQueue(queue.PlayerId);
+        copy.CopyFrom(queue);
+        return new TransferPoint(copy, index, nowPlaying.IsLive ? null : nowPlaying.Position, status.State == PlaybackState.Paused, _sessions.GetForPlayer(player.Id)?.Stream);
+    }
+
+    private sealed record TransferPoint(PlayerQueue Queue, int Index, TimeSpan? Position, bool Paused, StreamSource? Stream);
+
     public Task<QueueDto> NextAsync(string playerId, CancellationToken cancellationToken) =>
         MoveAsync(playerId, q => q.GetNextIndex(), cancellationToken, explicitNext: true);
 

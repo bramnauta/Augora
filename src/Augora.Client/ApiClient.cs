@@ -121,6 +121,9 @@ public sealed class ApiClient(HttpClient http)
     public Task<QueueDto> SeekAsync(string playerId, double positionSeconds) =>
         SendAsync<QueueDto>(HttpMethod.Post, $"api/players/{Escape(playerId)}/seek", new SeekRequest(positionSeconds));
 
+    public Task<QueueDto> TransferAsync(string playerId, string targetPlayerId) =>
+        SendAsync<QueueDto>(HttpMethod.Post, $"api/players/{Escape(playerId)}/transfer", new TransferRequest(targetPlayerId));
+
     public Task SetMutedAsync(string playerId, bool muted) =>
         SendAsync(HttpMethod.Put, $"api/players/{Escape(playerId)}/mute", new MuteRequest(muted));
 

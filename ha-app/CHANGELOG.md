@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6
+
+- Move a stream to another speaker or group, with the whole queue, from the web interface, the Android app, the TV app, Home Assistant (`augora.transfer`) and the Cast receiver screen. A target group that contains the old player works too.
+- The Cast receiver now looks like the standard Cast player and has next, previous, shuffle, repeat and move buttons on touch screens such as the Nest Hub.
+- Fixed the title and artist on the Cast receiver staying on the first track when playback continues to later tracks.
+
 ## 0.3.5
 
 - Fixed the Augora Cast receiver crashing before it started, which left devices on a loading spinner.

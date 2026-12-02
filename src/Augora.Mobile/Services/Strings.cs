@@ -63,6 +63,10 @@ internal static class Strings
     // Players
     public static string PlayOn => T("Afspelen op", "Play on");
 
+    public static string MoveTo => T("Verplaats naar", "Move to");
+
+    public static string NoOtherPlayers => T("Er zijn geen andere spelers beschikbaar.", "No other players are available.");
+
     public static string ThisDevice(string name) => T($"Dit apparaat ({name})", $"This device ({name})");
 
     public static string Unavailable => T("Niet beschikbaar", "Unavailable");

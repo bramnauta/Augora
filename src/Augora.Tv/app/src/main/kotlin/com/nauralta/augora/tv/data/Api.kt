@@ -26,6 +26,7 @@ class ApiException(message: String, val code: String?, val status: Int, val prob
 @Serializable private class RefreshRequest(val refreshToken: String)
 @Serializable private class PlayRequest(val uri: String, val option: String, val takeoverPlayerId: String? = null, val following: List<String>? = null)
 @Serializable private class SeekRequest(val positionSeconds: Double)
+@Serializable private class TransferRequest(val targetPlayerId: String)
 @Serializable private class VolumeRequest(val level: Double)
 
 /** The REST API of the server, with the bearer token of [session]. */
@@ -101,6 +102,10 @@ class Api(private val session: Session) {
 
     suspend fun seek(playerId: String, seconds: Double) =
         post("api/players/${enc(playerId)}/seek", json.encodeToString(SeekRequest(seconds)))
+
+    /** Moves what plays (queue, position, shuffle and repeat) to another player or group; [playerId] stops. */
+    suspend fun transfer(playerId: String, targetPlayerId: String) =
+        post("api/players/${enc(playerId)}/transfer", json.encodeToString(TransferRequest(targetPlayerId)))
 
     suspend fun setVolume(playerId: String, level: Double) {
         send("PUT", url("api/players/${enc(playerId)}/volume"), json.encodeToString(VolumeRequest(level)))

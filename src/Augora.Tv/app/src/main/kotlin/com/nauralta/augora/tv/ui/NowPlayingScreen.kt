@@ -42,7 +42,7 @@ import kotlinx.coroutines.launch
 
 /** The full player screen: cover, title, progress and the controls of the selected player. */
 @Composable
-fun NowPlayingScreen(app: AugoraApp, onClose: () -> Unit, onPickPlayer: () -> Unit) {
+fun NowPlayingScreen(app: AugoraApp, onClose: () -> Unit, onPickPlayer: () -> Unit, onMove: () -> Unit) {
     BackHandler(onBack = onClose)
 
     val players by app.live.players.collectAsState()
@@ -121,6 +121,9 @@ fun NowPlayingScreen(app: AugoraApp, onClose: () -> Unit, onPickPlayer: () -> Un
                     Button(onClick = onPickPlayer) {
                         Icon(Icons.Speaker, contentDescription = null, modifier = Modifier.size(20.dp))
                         Text("  " + S.playOn, maxLines = 1)
+                    }
+                    Button(onClick = onMove, enabled = player?.isPlaying == true || player?.state == "Paused") {
+                        Text(S.move, maxLines = 1)
                     }
                     // Track radio: keep playing similar tracks when the queue ends.
                     val autoplay = queue?.autoplay == true

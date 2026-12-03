@@ -68,7 +68,9 @@
 
         function send(action, target) {
             try {
-                context.sendCustomMessage(NAMESPACE, undefined, { type: 'command', action: action, target: target });
+                // Sharpcaster drops every message whose type it does not know before our channel sees it, so a command
+                // is sent as a type it knows (MEDIA_STATUS); the channel reads the action.
+                context.sendCustomMessage(NAMESPACE, undefined, { type: 'MEDIA_STATUS', kind: 'command', action: action, target: target });
             } catch (error) {
                 // Not connected to the device yet; a sender that connects later asks again.
                 console.warn('Could not send ' + action + ': ' + error);

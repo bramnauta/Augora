@@ -198,7 +198,7 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
             {
                 await command(client).WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
             }
-            catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
+            catch (Exception ex) when (IsConnectionLost(ex, cancellationToken))
             {
                 // The connection died without us noticing (broken pipe): drop it, wait for the connection loop to
                 // reconnect and try the command once more on the fresh connection.
@@ -210,7 +210,7 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
                 {
                     await command(client).WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
                 }
-                catch (Exception retry) when (retry is IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
+                catch (Exception retry) when (IsConnectionLost(retry, cancellationToken))
                 {
                     await DisconnectAsync();
                     throw new AugoraException(ErrorCodes.PlaybackFailed, $"'{Name}' lost the connection.", 502, retry);
@@ -226,6 +226,14 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
             _commandLock.Release();
         }
     }
+
+    /// <summary>
+    /// The connection died while a command was waiting. Sharpcaster reports that as a canceled task, which is not
+    /// the caller giving up (that is <paramref name="cancellationToken"/>).
+    /// </summary>
+    private static bool IsConnectionLost(Exception ex, CancellationToken cancellationToken) =>
+        ex is IOException or System.Net.Sockets.SocketException or ObjectDisposedException
+        || ex is TaskCanceledException && !cancellationToken.IsCancellationRequested;
 
     private async Task<ChromecastClient?> WaitForClientAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
@@ -415,7 +423,7 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
         {
             using var document = System.Text.Json.JsonDocument.Parse(payload);
             var root = document.RootElement;
-            if (root.TryGetProperty("type", out var type) && type.GetString() == "command" && root.TryGetProperty("action", out var action) && action.GetString() is { } name)
+            if (root.TryGetProperty("kind", out var kind) && kind.GetString() == "command" && root.TryGetProperty("action", out var action) && action.GetString() is { } name)
             {
                 var target = root.TryGetProperty("target", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString() : null;
                 ReceiverCommand?.Invoke(this, new ReceiverCommand(name, target));

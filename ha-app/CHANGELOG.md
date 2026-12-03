@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- The Cast receiver now uses the standard Cast controls for previous, next, shuffle and repeat, so they work on a Nest Hub by touch and on a TV with its remote. Only the move button is Augora's own.
+
 ## 0.3.8
 
 - The Cast receiver buttons now show on every device, also on a TV, and can be used with the arrow keys and Enter of a remote. They no longer wait for the load event of the media.

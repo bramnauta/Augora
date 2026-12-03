@@ -19,18 +19,15 @@
         #idle { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 4vw; letter-spacing: .3em; color: var(--accent); }
         body.playing #idle { display: none; }
 
-        /* Buttons: touch on a Nest Hub, arrow keys and Enter (remote) on a TV. */
-        #controls { position: fixed; top: 2.5vh; right: 2.5vw; z-index: 10; display: none; gap: 1.2vw; }
+        /* Move button: the standard player has no slot for it. Everything else uses the standard controls. */
+        #controls { position: fixed; top: 2.5vh; right: 2.5vw; z-index: 10; display: none; }
         body.playing #controls { display: flex; }
-        .button { width: 9vh; height: 9vh; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .12); color: #fff; display: flex; align-items: center; justify-content: center; padding: 0; position: relative; }
+        .button { width: 9vh; height: 9vh; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .12); color: #fff; display: flex; align-items: center; justify-content: center; padding: 0; }
         .button:active { background: rgba(255, 255, 255, .28); }
         .button:focus, .target:focus { outline: none; }
         .button:focus-visible { box-shadow: 0 0 0 .6vh #fff; }
         .target:focus-visible { background: rgba(187, 134, 252, .35); box-shadow: 0 0 0 .5vh #fff; }
         .button svg { width: 55%; height: 55%; fill: currentColor; }
-        .button.on { color: var(--accent); background: rgba(187, 134, 252, .22); }
-        .button .one { position: absolute; font-size: 2.4vh; font-weight: 700; display: none; }
-        .button.one-mode .one { display: block; }
 
         #picker { position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; background: rgba(18, 18, 18, .96); padding: 5vh 6vw; }
         #picker.open { display: flex; }
@@ -48,10 +45,6 @@
     <cast-media-player></cast-media-player>
 
     <div id="controls">
-        <button class="button" id="previous" aria-label="Vorige"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
-        <button class="button" id="next" aria-label="Volgende"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
-        <button class="button" id="shuffle" aria-label="Willekeurig"><svg viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg></button>
-        <button class="button" id="repeat" aria-label="Herhalen"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg><span class="one">1</span></button>
         <button class="button" id="move" aria-label="Verplaats"><svg viewBox="0 0 24 24"><path d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg></button>
     </div>
 
@@ -97,9 +90,6 @@
         }
 
         function applyState(message) {
-            $('shuffle').classList.toggle('on', !!message.shuffle);
-            $('repeat').classList.toggle('on', message.repeat === 'All' || message.repeat === 'One');
-            $('repeat').classList.toggle('one-mode', message.repeat === 'One');
             targets = message.players || [];
         }
 
@@ -126,39 +116,8 @@
             $('picker').classList.remove('open');
         }
 
-        $('previous').addEventListener('click', () => send('previous'));
-        $('next').addEventListener('click', () => send('next'));
-        $('shuffle').addEventListener('click', () => send('shuffle'));
-        $('repeat').addEventListener('click', () => send('repeat'));
         $('move').addEventListener('click', openPicker);
         $('closePicker').addEventListener('click', closePicker);
-
-        // A remote control: arrows move between the buttons, Enter presses, Back closes the move list.
-        function focusables() {
-            return Array.from(document.querySelectorAll($('picker').classList.contains('open') ? '#targets .target, #closePicker' : '#controls .button'));
-        }
-
-        document.addEventListener('keydown', event => {
-            const items = focusables();
-            const index = items.indexOf(document.activeElement);
-            const vertical = $('picker').classList.contains('open');
-            const forward = vertical ? 'ArrowDown' : 'ArrowRight';
-            const backward = vertical ? 'ArrowUp' : 'ArrowLeft';
-            if (event.key === forward || event.key === backward) {
-                if (items.length === 0 || !document.body.classList.contains('playing')) {
-                    return;
-                }
-
-                const step = event.key === forward ? 1 : -1;
-                items[index < 0 ? 0 : (index + step + items.length) % items.length].focus();
-                event.preventDefault();
-            } else if (event.key === 'Escape' || event.key === 'GoBack' || event.key === 'BrowserBack') {
-                if (vertical) {
-                    closePicker();
-                    event.preventDefault();
-                }
-            }
-        });
 
         // An unknown event name throws; that must never stop the receiver from starting.
         function listen(name, handler) {
@@ -196,8 +155,62 @@
         });
 
         // Augora asks for the button state once it is connected.
-        context.addEventListener(cast.framework.system.EventType.READY, () => send('hello'));
+        context.addEventListener(cast.framework.system.EventType.READY, () => { setupControls(); send('hello'); });
         context.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => send('hello'));
+
+        // The standard controls: previous, next, shuffle and repeat are predefined buttons, on a touch screen and
+        // for the remote of a TV. A press arrives as a queue message; Augora owns the queue, so it is sent on and
+        // the message itself is dropped.
+        function intercept(name, handler) {
+            const type = cast.framework.messages.MessageType[name];
+            if (type === undefined) {
+                console.warn('Unknown Cast message ' + name);
+                return;
+            }
+
+            try {
+                player.setMessageInterceptor(type, request => { handler(request || {}); return null; });
+            } catch (error) {
+                console.warn('Could not intercept ' + name + ': ' + error);
+            }
+        }
+
+        intercept('QUEUE_NEXT', () => send('next'));
+        intercept('QUEUE_PREV', () => send('previous'));
+        intercept('QUEUE_SHUFFLE', () => send('shuffle'));
+        intercept('QUEUE_UPDATE', request => {
+            if (request.shuffle !== undefined) {
+                send('shuffle');
+            } else if (request.repeatMode !== undefined) {
+                send('repeat');
+            }
+        });
+
+        function setupControls() {
+            try {
+                const commands = cast.framework.messages.Command;
+                let supported = commands.ALL_BASIC_MEDIA;
+                ['QUEUE_NEXT', 'QUEUE_PREV', 'QUEUE_SHUFFLE', 'QUEUE_REPEAT_ALL', 'QUEUE_REPEAT_ONE', 'QUEUE_REPEAT'].forEach(name => {
+                    if (commands[name] !== undefined) {
+                        supported |= commands[name];
+                    }
+                });
+                player.setSupportedMediaCommands(supported);
+
+                const controls = cast.framework.ui.Controls.getInstance();
+                const slots = cast.framework.ui.ControlsSlot;
+                const buttons = cast.framework.ui.ControlsButton;
+                controls.clearDefaultSlotAssignments();
+                controls.assignButton(slots.SLOT_SECONDARY_1, buttons.SHUFFLE);
+                controls.assignButton(slots.SLOT_PRIMARY_1, buttons.QUEUE_PREV);
+                controls.assignButton(slots.SLOT_PRIMARY_2, buttons.QUEUE_NEXT);
+                controls.assignButton(slots.SLOT_SECONDARY_2, buttons.REPEAT);
+            } catch (error) {
+                console.warn('Could not set up the controls: ' + error);
+            }
+        }
+
+        listen('LOAD_START', setupControls);
 
         const options = new cast.framework.CastReceiverOptions();
         options.disableIdleTimeout = false;

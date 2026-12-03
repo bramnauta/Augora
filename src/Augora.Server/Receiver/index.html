@@ -160,8 +160,20 @@
             }
         });
 
+        // The device itself knows whether it has a touch screen; the browser checks above do not always see it.
+        function detectTouch() {
+            try {
+                const capabilities = context.getDeviceCapabilities();
+                if (capabilities && capabilities[cast.framework.system.DeviceCapabilities.TOUCH_INPUT_SUPPORTED]) {
+                    document.body.classList.add('touch');
+                }
+            } catch (error) {
+                console.warn('Could not read the device capabilities: ' + error);
+            }
+        }
+
         // Augora asks for the button state once it is connected.
-        context.addEventListener(cast.framework.system.EventType.READY, () => send('hello'));
+        context.addEventListener(cast.framework.system.EventType.READY, () => { detectTouch(); send('hello'); });
         context.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => send('hello'));
 
         const options = new cast.framework.CastReceiverOptions();

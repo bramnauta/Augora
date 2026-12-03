@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- Fixed the buttons on the Cast receiver not showing on a Nest Hub: the receiver now asks the device whether it has a touch screen.
+
 ## 0.3.6
 
 - Move a stream to another speaker or group, with the whole queue, from the web interface, the Android app, the TV app, Home Assistant (`augora.transfer`) and the Cast receiver screen. A target group that contains the old player works too.

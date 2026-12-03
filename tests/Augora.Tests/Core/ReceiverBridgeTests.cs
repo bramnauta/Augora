@@ -75,6 +75,22 @@ public sealed class ReceiverBridgeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Repeat_takes_the_mode_the_device_asks_for()
+    {
+        _hub.Press("repeat", "One");
+
+        await Eventually(async () => (await _queues.GetQueueAsync(_hub.Id, Ct)).Repeat == RepeatMode.One);
+    }
+
+    [Fact]
+    public async Task Shuffle_set_in_Augora_is_shown_on_the_device()
+    {
+        await _queues.SetShuffleAsync(_hub.Id, true, Ct);
+
+        await Eventually(() => Task.FromResult(_hub.States.Count > 0 && _hub.States[^1].Shuffle));
+    }
+
+    [Fact]
     public async Task Move_takes_the_stream_to_the_chosen_player()
     {
         _hub.Press("transfer", _kitchen.Id);

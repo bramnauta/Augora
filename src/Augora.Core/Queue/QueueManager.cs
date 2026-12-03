@@ -66,6 +66,9 @@ public sealed class QueueManager
         _players.PlaybackEnded += OnPlaybackEnded;
     }
 
+    /// <summary>A queue was changed and saved: its items, current item, shuffle or repeat.</summary>
+    public event EventHandler<QueueDto>? QueueChanged;
+
     public Task<QueueDto> GetQueueAsync(string playerId, CancellationToken cancellationToken) =>
         WithQueueAsync(playerId, (queue, _) => Task.FromResult(queue.ToDto()), persist: false, cancellationToken);
 
@@ -851,6 +854,7 @@ public sealed class QueueManager
                     var dto = queue.ToDto();
                     await _store.SaveAsync(dto, CancellationToken.None);
                     await _events.QueueUpdatedAsync(dto);
+                    QueueChanged?.Invoke(this, dto);
                 }
             }
         }

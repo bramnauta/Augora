@@ -265,6 +265,11 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
                 client.Disconnected += (_, _) => disconnected.TrySetResult();
                 client.ReceiverChannel.ReceiverStatusChanged += (_, status) => OnReceiverStatus(status);
                 client.MediaChannel.StatusChanged += (_, status) => OnMediaStatus(status);
+                // Speakers added to or removed from the session on the device itself (a Nest Hub's screen, Google Home).
+                client.MultiZoneChannel.StatusChanged += (_, zone) => _logger.LogInformation("Cast device {Name} multizone status: {Status}",
+                    Name, System.Text.Json.JsonSerializer.Serialize(zone, Sharpcaster.Extensions.SharpcasteSerializationContext.Default.MultiZoneStatus));
+                client.MultiZoneChannel.DeviceUpdated += (_, device) => _logger.LogInformation("Cast device {Name} multizone device updated: {Device} ({Id})",
+                    Name, device.Name, device.DeviceId);
 
                 var status = await client.ConnectChromecast(Device.ToReceiver()).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
                 RegisterReceiverChannel(client);
@@ -316,11 +321,26 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
 
     private void OnReceiverStatus(ChromecastStatus? status)
     {
+        string? changed = null;
         lock (_stateLock)
         {
             // No status (an idle device after a stop from Google Home) keeps what is known; the status is still published,
             // because being connected is what makes the player available.
+            var before = _receiverStatus?.Application;
             _receiverStatus = status ?? _receiverStatus;
+            var after = _receiverStatus?.Application;
+
+            // Another app, or our app stopped or started again: the last media status belonged to the old session.
+            if (before?.SessionId != after?.SessionId)
+            {
+                _mediaStatus = null;
+                changed = after is null ? "no app" : $"{after.DisplayName} ({after.AppId}, session {after.SessionId}, transport {after.TransportId})";
+            }
+        }
+
+        if (changed is not null)
+        {
+            _logger.LogInformation("Cast device {Name} now runs {App}", Name, changed);
         }
 
         UpdateStatus();
@@ -530,7 +550,8 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
 
         string? external = app is null || app.AppId == Backdrop || isOurs ? null : app.DisplayName;
 
-        var state = _mediaStatus?.PlayerState switch
+        // No app (stopped from Google Home) or the backdrop: nothing plays, whatever the last media status said.
+        var state = app is null || app.AppId == Backdrop ? PlaybackState.Idle : _mediaStatus?.PlayerState switch
         {
             PlayerStateType.Playing => PlaybackState.Playing,
             PlayerStateType.Paused => PlaybackState.Paused,

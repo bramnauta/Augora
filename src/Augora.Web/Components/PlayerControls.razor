@@ -3,6 +3,7 @@
 @inject DialogService Dialogs
 @inject NotificationService Notifications
 @inject IStringLocalizer<Strings> L
+@implements IDisposable
 
 @* Transport and volume controls for one player. *@
 <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.25rem">
@@ -23,6 +24,18 @@
     <RadzenButton Icon="skip_next" Variant="Variant.Text" ButtonStyle="ButtonStyle.Base" Disabled="@(!Player.Available)"
                   Click="@(() => Run(() => Api.NextAsync(Player.Id)))" title="@L["Next"]" />
 
+    @* Shuffle and repeat of the queue; known for the selected player, whose queue the store follows. *@
+    @if (Store.SelectedQueue is { } queue && queue.PlayerId == Player.Id)
+    {
+        <RadzenButton Icon="shuffle" Variant="Variant.Text" title="@L["Shuffle"]" Disabled="@(!Player.Available)"
+                      ButtonStyle="@(queue.Shuffle ? ButtonStyle.Primary : ButtonStyle.Base)"
+                      Click="@(() => Run(() => Api.SetShuffleAsync(Player.Id, !queue.Shuffle)))" />
+        <RadzenButton Icon="@(queue.Repeat == RepeatMode.One ? "repeat_one" : "repeat")" Variant="Variant.Text" Disabled="@(!Player.Available)"
+                      title="@L[$"Repeat_{queue.Repeat}"]"
+                      ButtonStyle="@(queue.Repeat != RepeatMode.Off ? ButtonStyle.Primary : ButtonStyle.Base)"
+                      Click="@(() => Run(() => Api.SetRepeatAsync(Player.Id, NextRepeat(queue.Repeat))))" />
+    }
+
     <RadzenButton Icon="cast" Variant="Variant.Text" ButtonStyle="ButtonStyle.Base" Disabled="@(!Player.Available || Player.State == PlaybackState.Idle)"
                   Click="MoveAsync" title="@L["Move"]" />
 
@@ -35,6 +48,19 @@
 @code {
     [Parameter, EditorRequired]
     public PlayerDto Player { get; set; } = default!;
+
+    protected override void OnInitialized() => Store.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Store.Changed -= OnChanged;
+
+    private static RepeatMode NextRepeat(RepeatMode mode) => mode switch
+    {
+        RepeatMode.Off => RepeatMode.All,
+        RepeatMode.All => RepeatMode.One,
+        _ => RepeatMode.Off,
+    };
 
     private async Task MoveAsync()
     {

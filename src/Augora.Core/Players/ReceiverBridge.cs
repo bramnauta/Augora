@@ -21,7 +21,10 @@ public interface IReceiverPlayer
 /// <c>hello</c> (the page is ready), <c>next</c>, <c>previous</c>, <c>shuffle</c>, <c>repeat</c>, <c>seek</c> or <c>transfer</c>; and for a move
 /// started in Google Home: <c>handoffOut</c> (this device is about to be moved away) and <c>handoffIn</c> (this device takes over).
 /// </param>
-/// <param name="Target">For <c>transfer</c>: the player or group to move the stream to.</param>
+/// <param name="Target">
+/// For <c>transfer</c>: the player or group to move the stream to. For <c>repeat</c>: the mode the device asks for
+/// (<c>Off</c>, <c>All</c> or <c>One</c>); without it the mode goes to the next one.
+/// </param>
 /// <param name="Position">For <c>seek</c>: where in the item to continue, in seconds.</param>
 public sealed record ReceiverCommand(string Action, string? Target = null, double? Position = null);
 
@@ -37,9 +40,13 @@ public sealed class ReceiverBridge(PlayerManager players, QueueManager queues, I
     private readonly ConcurrentDictionary<string, string> _sent = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _watched = new(StringComparer.OrdinalIgnoreCase);
 
+    // One send at a time per player, reading the queue inside: an older send can never overtake a newer one.
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _sending = new(StringComparer.OrdinalIgnoreCase);
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         players.StatusChanged += OnStatusChanged;
+        queues.QueueChanged += OnQueueChanged;
         foreach (var player in players.Players)
         {
             Watch(player);
@@ -51,7 +58,19 @@ public sealed class ReceiverBridge(PlayerManager players, QueueManager queues, I
     public Task StopAsync(CancellationToken cancellationToken)
     {
         players.StatusChanged -= OnStatusChanged;
+        queues.QueueChanged -= OnQueueChanged;
         return Task.CompletedTask;
+    }
+
+    /// <summary>Shuffle or repeat changed in Augora itself: the device's buttons show it too.</summary>
+    private void OnQueueChanged(object? sender, QueueDto queue)
+    {
+        if (players.Players.FirstOrDefault(p => p.Id.Equals(queue.PlayerId, StringComparison.OrdinalIgnoreCase)) is { } player
+            && Watch(player)
+            && player.Status.Available)
+        {
+            _ = SendStateAsync(player, force: false);
+        }
     }
 
     private void OnStatusChanged(object? sender, IPlayer player)
@@ -98,7 +117,8 @@ public sealed class ReceiverBridge(PlayerManager players, QueueManager queues, I
                     break;
                 case "repeat":
                     var current = (await queues.GetQueueAsync(player.Id, CancellationToken.None)).Repeat;
-                    await queues.SetRepeatAsync(player.Id, NextRepeat(current), CancellationToken.None);
+                    var wanted = Enum.TryParse<RepeatMode>(command.Target, ignoreCase: true, out var asked) ? asked : NextRepeat(current);
+                    await queues.SetRepeatAsync(player.Id, wanted, CancellationToken.None);
                     break;
                 case "handoffOut":
                     await queues.PrepareHandoffAsync(player.Id, CancellationToken.None);
@@ -145,6 +165,8 @@ public sealed class ReceiverBridge(PlayerManager players, QueueManager queues, I
             return;
         }
 
+        var gate = _sending.GetOrAdd(player.Id, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
         try
         {
             var queue = await queues.GetQueueAsync(player.Id, CancellationToken.None);
@@ -167,6 +189,10 @@ public sealed class ReceiverBridge(PlayerManager players, QueueManager queues, I
         {
             logger.LogDebug(ex, "Sending the receiver state to {Player} failed", player.Name);
             _sent.TryRemove(player.Id, out _);
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 }

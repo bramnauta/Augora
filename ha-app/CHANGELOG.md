@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.12
+
+- Shuffle and repeat buttons on the web interface's player bar, next to previous and next.
+- The Cast receiver now sends Augora's shuffle and repeat in its media status, so the Nest Hub's buttons can keep showing them after a new track. Repeat takes the mode the button asks for.
+- Shuffle or repeat changed in Augora is sent to the Cast receiver too.
+- Fixed a Cast device still showing as playing (pause and stop active) after its cast was stopped from the Google Home app.
+- Augora logs which app a Cast device runs and its multizone (speaker group) updates, to look into speakers added from the Nest Hub.
+
 ## 0.3.11
 
 - Fixed Cast devices (a Nest Hub in particular) dropping their connection to Augora whenever their receiver app stopped or started, which made the player unavailable and Next fail. Augora now only disconnects when the device stops answering.

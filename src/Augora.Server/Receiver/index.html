@@ -150,8 +150,25 @@
             player.setMediaInformation(info, true);
         }
 
+        // Shuffle and repeat as Augora has them. Augora owns the queue, so the Cast player has none of its own; the
+        // media status it sends out carries these, so the shuffle and repeat buttons keep showing them after every
+        // new item.
+        let shuffle = false;
+        let repeat = 'Off';
+        const repeatModes = { Off: 'REPEAT_OFF', All: 'REPEAT_ALL', One: 'REPEAT_SINGLE' };
+
         function applyState(message) {
             targets = message.players || [];
+            const changed = shuffle !== !!message.shuffle || repeat !== (message.repeat || 'Off');
+            shuffle = !!message.shuffle;
+            repeat = message.repeat || 'Off';
+            if (changed) {
+                try {
+                    player.broadcastStatus(false);
+                } catch (error) {
+                    console.warn('Could not send the status: ' + error);
+                }
+            }
         }
 
         function openPicker() {
@@ -246,7 +263,9 @@
             } else if (request.shuffle !== undefined) {
                 send('shuffle');
             } else if (request.repeatMode !== undefined) {
-                send('repeat');
+                // The mode the button asks for; Augora knows Off, All and One.
+                const asked = { REPEAT_OFF: 'Off', REPEAT_ALL: 'All', REPEAT_SINGLE: 'One', REPEAT_ALL_AND_SHUFFLE: 'All' }[request.repeatMode];
+                send('repeat', asked);
             }
         });
 
@@ -271,6 +290,26 @@
             }
         } catch (error) {
             console.warn('Could not intercept the stream transfer: ' + error);
+        }
+
+        // Outgoing media status: add Augora's shuffle and repeat.
+        try {
+            const mediaStatus = cast.framework.messages.MessageType.MEDIA_STATUS;
+            if (mediaStatus !== undefined) {
+                player.setMessageInterceptor(mediaStatus, status => {
+                    if (status) {
+                        // The exact protocol values: Augora's Cast library refuses a status with any other.
+                        status.repeatMode = repeatModes[repeat] || 'REPEAT_OFF';
+                        status.queueData = status.queueData || {};
+                        status.queueData.shuffle = shuffle;
+                        status.queueData.repeatMode = status.repeatMode;
+                    }
+
+                    return status;
+                });
+            }
+        } catch (error) {
+            console.warn('Could not add shuffle and repeat to the status: ' + error);
         }
 
         function setupControls() {

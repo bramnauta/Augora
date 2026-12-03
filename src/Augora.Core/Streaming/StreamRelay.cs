@@ -84,7 +84,7 @@ public sealed class StreamRelay(IHttpClientFactory httpClientFactory, StreamSess
         }
 
         // Demuxers read the last bytes of a seekable file for tags: answer without starting (and so restarting) the producer.
-        if (range is { Start: > 0 } tail && tail.Start >= produced.Length!.Value - TailBytes)
+        if (!produced.RandomAccess && range is { Start: > 0 } tail && tail.Start >= produced.Length!.Value - TailBytes)
         {
             await response.Body.WriteAsync(new byte[tail.Count], context.RequestAborted);
             return;
@@ -100,13 +100,13 @@ public sealed class StreamRelay(IHttpClientFactory httpClientFactory, StreamSess
         {
             // A start close to the beginning (players reopening after reading the header) produces from the start and
             // skips those bytes; further on the producer starts at the matching time.
-            var skip = seek.Start < RestartThreshold ? seek.Start : 0;
+            var skip = seek.Start < RestartThreshold && !produced.RandomAccess ? seek.Start : 0;
             body = ranged = new RangeStream(body, skip, seek.Count, complete.Cancel);
         }
 
         try
         {
-            if (range is { Start: >= RestartThreshold } from)
+            if (range is { Start: > 0 } from && (from.Start >= RestartThreshold || produced.RandomAccess))
             {
                 await produced.WriteFromAsync!(body, from.Start, complete.Token);
             }

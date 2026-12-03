@@ -281,7 +281,6 @@ Belangrijke instellingen (omgevingsvariabelen):
 | `Providers__LocalFiles__RescanInterval` | Hoe vaak de mappen opnieuw gescand worden (standaard `06:00:00`). Beheerders kunnen het interval ook onder Instellingen in de UI zetten (5 minuten tot 7 dagen; gaat voor) en direct scannen. |
 | `Players__GoogleCast__Discovery` | `false` om mDNS uit te zetten (alleen handmatige apparaten). |
 | `Players__GoogleCast__ReceiverAppId` | Eigen Cast-receiver, zodat speakers "Augora" tonen in plaats van "Default Media Receiver". Registreer in de [Google Cast SDK Developer Console](https://cast.google.com/publish) een *Styled Media Receiver* met die naam en publiceer hem. |
-| `Providers__Spotify__SoloistPreroll` | Stilte die aan het begin van een Soloist-nummer in één keer wordt verstuurd, zodat speakers sneller starten (standaard `00:00:03`; `00:00:00` = uit). |
 | `Authentication__Oidc__Authority` | Issuer-URL van je OIDC-provider; leeg = geen SSO. Redirect-URI: `https://<host>/signin-oidc`. |
 | `Authentication__Oidc__ClientId` / `__ClientSecret` | Client-gegevens bij de OIDC-provider. |
 | `Authentication__Oidc__DisplayName` | Tekst op de inlogknop, bijv. `Authentik`. |

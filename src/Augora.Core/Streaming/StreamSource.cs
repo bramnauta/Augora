@@ -31,13 +31,18 @@ public sealed record FileStreamSource(string Path, string ContentType) : StreamS
 /// <paramref name="WriteFromAsync"/> the stream is served with range support, so players seek in it themselves.
 /// </param>
 /// <param name="WriteFromAsync">Writes the item from a byte offset on: the producer starts at the matching time.</param>
+/// <param name="RandomAccess">
+/// Any byte offset is cheap (the audio is buffered): every range is written from its own offset, also near the start and
+/// in the last bytes, instead of restarting the producer or answering with silence.
+/// </param>
 public sealed record ProducedStreamSource(
     string ContentType,
     Func<Stream, CancellationToken, Task> WriteAsync,
     bool IsLive = false,
     bool Continuous = false,
     long? Length = null,
-    Func<Stream, long, CancellationToken, Task>? WriteFromAsync = null)
+    Func<Stream, long, CancellationToken, Task>? WriteFromAsync = null,
+    bool RandomAccess = false)
     : StreamSource(IsLive)
 {
     /// <summary>Served with range support: players seek in the stream themselves.</summary>

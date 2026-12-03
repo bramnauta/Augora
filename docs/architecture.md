@@ -161,20 +161,41 @@ Web API (metadata) ◀── SpotifyProvider ──▶ SpotifyAccountPool (accou
     Overnemen mag alleen bij je eigen of een gedeeld account. Home Assistant krijgt dezelfde 409.
 - Accounts hebben Spotify Premium nodig; een app in development mode staat vijf gebruikers toe.
 
-### Flow mode (Soloist)
+### Soloist: nummers in het geheugen
 
-Soloist levert audio in echte tijd, en een Cast-speaker buffert bij elke nieuwe stream opnieuw een paar
-seconden. Daarom krijgt een speler zolang de wachtrij Spotify-nummers bevat één doorlopende stream:
+Soloist speelt alleen naar PulseAudio. Augora geeft elk account een `module-pipe-sink` in een eigen
+PulseAudio-daemon; die FIFO wordt door de lezer geklokt, dus Soloist speelt precies zo snel als Augora leest.
+`SoloistCapture` leest hem op 1,1× echte tijd (na een burst van 1 s; waarden van Music Assistant) en schrijft de
+PCM (s16le, 44,1 kHz, stereo) in een `TrackBuffer` per nummer:
 
-- De producer krijgt via `PlaybackContext.Continuation` (`IQueueContinuation`) toegang tot de wachtrij.
-  ±250 ms voor het einde van een nummer (berekend uit de duur en de `position_sync`-events) vraagt hij het
-  volgende item; is dat een Spotify-nummer, dan schuift de wachtrij door en start Soloist het direct in
-  dezelfde opname. Zo niet, dan eindigt de stream en gaat de wachtrij verder zoals altijd.
-- `PlayMedia.Continuous` vertelt de speler dat de stream langer is dan het eerste item (geen duur naar
-  Cast). Via `IContinuousStreamPlayer.AddSegment` leert de speler waar elk volgend item in de stream
-  begint, en toont hij het item op zijn huidige positie (Cast, browser/Android, groepen).
-- Beperking: een speaker met scherm toont de metadata van het eerste nummer; Augora, Home Assistant
-  en de Android-app tonen wel het juiste nummer.
+- **Een bestand per nummer**: spelers krijgen een WAV-bestand met de lengte van het nummer (`Content-Length`,
+  byte ranges via `ProducedStreamSource.RandomAccess`). Zo tonen ze zelf tijd en voortgang en spoelen ze zelf,
+  ook op het scherm van een Nest Hub. Wat nog niet binnen is, wacht tot de opname er is.
+- **Stilte en knippen**: stilte voor de eerste audio wordt weggelaten (tijdens het laden onbeperkt, daarna max.
+  1 s); het nummer wordt op zijn exacte lengte geknipt. Stopt Soloist vlak voor het einde, dan is de rest stilte.
+- **Volgorde**: de buffers van de speler die het account gebruikt worden op volgorde opgenomen: eerst het nummer
+  dat speelt, dan het volgende. Dat volgende krijgt Soloist 8 s voor het einde met `add_to_queue`, zodat het
+  zonder pauze aansluit (eerder zou de crossfade-instelling van het account meedoen); de audio na de knip is van
+  het volgende nummer. Een speler die verder vooruit vraagt dan de opname over 20 s is, of terug in een gat, laat
+  Soloist daarheen spoelen (pauze, FIFO leeglezen, `seek`, verder). Een buffer waar niemand meer naar luistert,
+  wordt na 30 s niet verder opgenomen; per account blijven er hooguit drie in het geheugen.
+- **Account-pool**: het account is bezet zolang er opgenomen wordt (`SoloistLease`) en `AccountHoldTime` daarna.
+
+### Naadloos doorgaan (alle providers)
+
+Terwijl een item speelt, zet de `QueueManager` het volgende klaar (`PrepareNextAsync`, met
+`PlaybackContext.Preload`): bij Spotify begint de opname ervan zodra het huidige nummer binnen is. Bij elke
+wijziging van de wachtrij (shuffle, verwijderen, herhalen) wordt opnieuw bepaald wat volgt. Gaat de wachtrij door,
+dan gebruikt hij de klaargezette stream en hoeft er niets meer te starten.
+
+Spelers met een eigen wachtrij (`IPreloadingPlayer`, Cast) krijgen het volgende item vooraf: Cast zet het met
+`QUEUE_INSERT` achter het huidige in de wachtrij van de receiver (`preloadTime` 20 s) en gaat er zonder pauze op
+over. De receiver-wachtrij bevat nooit meer dan die twee; Augora's wachtrij blijft leidend. Gaat de receiver door,
+dan meldt de speler `PreloadStarted` en schuift de wachtrij door zonder nieuwe load. Vorige/volgende op het apparaat
+gaan nog steeds naar Augora.
+
+`IQueueContinuation`/`IContinuousStreamPlayer` (één doorlopende stream met segmenten) bestaan nog, maar geen
+provider gebruikt ze meer.
 
 ## Lokale bestanden
 

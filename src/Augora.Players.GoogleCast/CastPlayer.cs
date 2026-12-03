@@ -14,12 +14,16 @@ namespace Augora.Players.GoogleCast;
 /// A Google Cast device or group, played through Augora's receiver (or another receiver app, see <see cref="GoogleCastOptions.ReceiverAppId"/>).
 /// Keeps a connection open so status changes (also from other apps) are visible immediately.
 /// </summary>
-internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPlayer, IAsyncDisposable
+internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPlayer, IPreloadingPlayer, IAsyncDisposable
 {
     private const string Backdrop = "E8C28D3C";
 
     /// <summary>The channel between Augora and its receiver page: now playing and button state out, button presses in.</summary>
     private const string ReceiverNamespace = "urn:x-cast:com.nauralta.augora";
+    private const string MediaNamespace = "urn:x-cast:com.google.cast.media";
+
+    // The receiver asks for the next item this long before the current one ends.
+    private const int PreloadSeconds = 20;
 
     private readonly ILogger _logger;
     private readonly ILoggerFactory _loggerFactory;
@@ -35,6 +39,11 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
     private MediaStatus? _mediaStatus;
     private PlayMedia? _current;
     private long? _endedMediaSession;
+
+    // The next item, in the receiver's queue after the current one, and the id the receiver gave it.
+    private PlayMedia? _preloaded;
+    private long? _preloadedItemId;
+    private int _requestId = 1_000_000;
     private PlayerStatus _status = PlayerStatus.Unavailable;
 
     // Flow mode: the items in the stream that plays, and a clock since the last media status to estimate the position.
@@ -91,6 +100,8 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
 
     public event EventHandler<ReceiverCommand>? ReceiverCommand;
 
+    public event EventHandler<PlayMedia>? PreloadStarted;
+
     public void Start() => _connectionLoop ??= Task.Run(() => RunConnectionLoopAsync(_stopping.Token));
 
     /// <summary>The device moved (new IP or port after a DHCP renewal); reconnect to the new address.</summary>
@@ -118,6 +129,8 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
             lock (_stateLock)
             {
                 _current = media;
+                _preloaded = null;
+                _preloadedItemId = null;
                 _endedMediaSession = null;
                 _segments.Reset(media);
                 _sentItem = null; // the receiver page gets the first item too, with its position
@@ -134,6 +147,86 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
 
     public void AddSegment(PlayMedia media, TimeSpan streamOffset) => _segments.Add(media, streamOffset);
 
+    /// <summary>
+    /// Puts the next item in the receiver's own queue, after the one that plays: the receiver loads it ahead and goes on to it
+    /// without a gap. The queue never holds more than these two; Augora's queue decides what comes next.
+    /// </summary>
+    public Task PreloadAsync(PlayMedia? next, CancellationToken cancellationToken) =>
+        RunCommandAsync(async client =>
+        {
+            long? previousId;
+            long? session;
+            string? transportId;
+            lock (_stateLock)
+            {
+                previousId = _preloadedItemId;
+                session = _mediaStatus?.MediaSessionId ?? client.MediaStatus?.MediaSessionId;
+                var app = _receiverStatus?.Application;
+                transportId = app?.AppId == _receiverAppId ? app.TransportId : null;
+                _preloaded = session is null || transportId is null ? null : next;
+                _preloadedItemId = null;
+            }
+
+            if (session is null || transportId is null)
+            {
+                // Nothing plays in the receiver (yet): the queue starts the next item itself when this one ends.
+                return;
+            }
+
+            if (previousId is { } stale)
+            {
+                await SendMediaAsync(client, transportId, new Dictionary<string, object?>
+                {
+                    ["type"] = "QUEUE_REMOVE",
+                    ["mediaSessionId"] = session,
+                    ["itemIds"] = new[] { stale },
+                });
+            }
+
+            if (next is not null)
+            {
+                await SendMediaAsync(client, transportId, new Dictionary<string, object?>
+                {
+                    ["type"] = "QUEUE_INSERT",
+                    ["mediaSessionId"] = session,
+                    ["items"] = new[]
+                    {
+                        new Dictionary<string, object?>
+                        {
+                            ["media"] = MediaMessage(next),
+                            ["autoplay"] = true,
+                            ["preloadTime"] = PreloadSeconds,
+                        },
+                    },
+                });
+                _logger.LogInformation("{Name} has {Item} queued to follow", Name, next.ItemUri);
+            }
+        }, cancellationToken);
+
+    /// <summary>A message on the media channel that Sharpcaster has no method for (the queue).</summary>
+    private Task SendMediaAsync(ChromecastClient client, string transportId, Dictionary<string, object?> message)
+    {
+        message["requestId"] = Interlocked.Increment(ref _requestId);
+        return client.SendAsync(_logger, MediaNamespace, System.Text.Json.JsonSerializer.Serialize(message), transportId);
+    }
+
+    /// <summary>The media of a queue item in the Cast protocol, as <see cref="ToCastMedia"/> makes it for a load.</summary>
+    private static Dictionary<string, object?> MediaMessage(PlayMedia media) => new()
+    {
+        ["contentId"] = media.StreamUrl.ToString(),
+        ["contentUrl"] = media.StreamUrl.ToString(),
+        ["contentType"] = media.ContentType,
+        ["streamType"] = media.IsLive ? "LIVE" : "BUFFERED",
+        ["duration"] = media.Continuous ? null : media.Duration?.TotalSeconds,
+        ["metadata"] = new Dictionary<string, object?>
+        {
+            ["metadataType"] = 3, // music track
+            ["title"] = media.Title,
+            ["artist"] = media.Subtitle,
+            ["images"] = media.ImageUrl is null ? Array.Empty<object>() : new object[] { new Dictionary<string, object?> { ["url"] = media.ImageUrl } },
+        },
+    };
+
     public Task PauseAsync(CancellationToken cancellationToken) =>
         RunCommandAsync(client => client.MediaChannel.PauseAsync(), cancellationToken);
 
@@ -146,6 +239,8 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
             lock (_stateLock)
             {
                 _current = null;
+                _preloaded = null;
+                _preloadedItemId = null;
             }
 
             if (client.MediaStatus is not null)
@@ -349,27 +444,89 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
     private void OnMediaStatus(MediaStatus? status)
     {
         PlaybackEndReason? ended = null;
+        PlayMedia? wentOn = null;
+        var waitForNext = false;
         lock (_stateLock)
         {
             _mediaStatus = status;
             _sinceMediaStatus.Restart();
 
+            if (_preloaded is { } next && status is not null)
+            {
+                var url = next.StreamUrl.ToString();
+                // The id the receiver gave the queued item, to remove it again when the queue changes.
+                if (_preloadedItemId is null && status.Items?.FirstOrDefault(i => i.Media?.ContentId == url || i.Media?.ContentUrl == url)?.ItemId is { } itemId)
+                {
+                    _preloadedItemId = itemId;
+                }
+
+                // The receiver went on to the queued item by itself.
+                if (status.Media?.ContentId == url || status.Media?.ContentUrl == url
+                    || _preloadedItemId is { } queued && status.CurrentItemId == queued)
+                {
+                    wentOn = next;
+                    _current = next;
+                    _preloaded = null;
+                    _preloadedItemId = null;
+                    _endedMediaSession = null;
+                    _segments.Reset(next);
+                }
+            }
+
             // Idle with a reason means the media stopped by itself; report it once per media session.
-            if (status is { PlayerState: PlayerStateType.Idle, IdleReason: { } reason }
+            if (wentOn is null
+                && status is { PlayerState: PlayerStateType.Idle, IdleReason: { } reason }
                 && _current is not null
                 && _endedMediaSession != status.MediaSessionId
                 && reason is "FINISHED" or "ERROR")
             {
                 _endedMediaSession = status.MediaSessionId;
                 ended = reason == "FINISHED" ? PlaybackEndReason.Finished : PlaybackEndReason.Error;
+
+                // With an item queued, the receiver may still go on to it: give it a moment before the end counts.
+                waitForNext = ended == PlaybackEndReason.Finished && _preloaded is not null;
             }
         }
 
         UpdateStatus();
+        if (wentOn is not null)
+        {
+            _logger.LogInformation("{Name} went on to the queued {Item}", Name, wentOn.ItemUri);
+            PreloadStarted?.Invoke(this, wentOn);
+        }
+
         if (ended is { } endReason)
         {
+            if (waitForNext)
+            {
+                _ = ReportEndUnlessQueuedStartsAsync();
+                return;
+            }
+
             _logger.LogInformation("Playback on {Name} ended: {Reason}", Name, endReason);
             PlaybackEnded?.Invoke(this, new PlaybackEndedEventArgs(endReason));
+        }
+    }
+
+    private async Task ReportEndUnlessQueuedStartsAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+        bool stillWaiting;
+        lock (_stateLock)
+        {
+            // Started meanwhile (the status cleared _preloaded), or Augora played something else.
+            stillWaiting = _preloaded is not null && _mediaStatus?.PlayerState is null or PlayerStateType.Idle;
+            if (stillWaiting)
+            {
+                _preloaded = null;
+                _preloadedItemId = null;
+            }
+        }
+
+        if (stillWaiting)
+        {
+            _logger.LogInformation("Playback on {Name} ended and the queued item did not start", Name);
+            PlaybackEnded?.Invoke(this, new PlaybackEndedEventArgs(PlaybackEndReason.Finished));
         }
     }
 
@@ -380,8 +537,9 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
         {
             _status = BuildStatus();
 
-            // A continuous stream changes item without the device knowing: tell the receiver page what plays now.
-            if (_playingItem is { } playing && playing.Uri != _sentItem)
+            // A continuous stream changes item without the device knowing: tell the receiver page what plays now. Other
+            // items (also the queued one the receiver went on to) carry their own metadata.
+            if (_playingItem is { Continuous: true } playing && playing.Uri != _sentItem)
             {
                 _sentItem = playing.Uri;
                 toShow = playing;
@@ -398,11 +556,6 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
                 ["title"] = item.Title,
                 ["artist"] = item.Artist,
                 ["image"] = item.Image,
-                // The device's own bar has no length for a continuous stream: the page shows the item's progress itself.
-                ["continuous"] = item.Continuous,
-                ["live"] = item.Live,
-                ["duration"] = item.Duration?.TotalSeconds,
-                ["position"] = item.Position?.TotalSeconds,
             });
         }
     }

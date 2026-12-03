@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.13
+
+- Spotify (Soloist) tracks are now captured into memory one by one, faster than they play, and served as a file of the track's length. Cast devices, the Nest Hub included, show the time and progress of a Spotify track and seek and pause in it themselves.
+- Gapless playback: while an item plays, the next one is prepared (a Spotify track is captured as soon as the current one is complete). Cast devices get it ahead in their own queue and go on to it without a pause; Augora's queue stays in charge.
+- The Cast receiver's own progress bar is gone: the device's own bar shows the time now.
+- Soloist's audio goes through a PulseAudio pipe sink instead of a null sink recorded by ffmpeg; the `SoloistPreroll` option is gone.
+
 ## 0.3.12
 
 - Shuffle and repeat buttons on the web interface's player bar, next to previous and next.

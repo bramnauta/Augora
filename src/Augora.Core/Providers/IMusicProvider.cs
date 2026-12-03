@@ -12,12 +12,17 @@ namespace Augora.Core.Providers;
 /// <param name="StartPosition">
 /// Start this far into the item: a seek in a stream that cannot seek itself (flow mode). Only producers support it.
 /// </param>
+/// <param name="Preload">
+/// The item follows the one that plays now and is prepared ahead (gapless playback): a producer may prepare it once the
+/// current item is ready, and must not stop the current item for it.
+/// </param>
 public sealed record PlaybackContext(
     string PlayerId,
     string? UserId = null,
     string? TakeoverPlayerId = null,
     IQueueContinuation? Continuation = null,
-    TimeSpan StartPosition = default);
+    TimeSpan StartPosition = default,
+    bool Preload = false);
 
 /// <summary>
 /// Flow mode: a producer whose item ended asks for the next queue item to play in the same stream, so there is no

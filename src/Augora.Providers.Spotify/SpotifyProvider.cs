@@ -361,19 +361,30 @@ public sealed class SpotifyProvider : IMusicProvider
 
         var duration = _seen.TryGetValue(item, out var known) ? known.Duration : null;
         var playerId = context.PlayerId;
-        // Soloist streams continue with the following Spotify tracks of the queue (flow mode): no gap, no rebuffering.
-        var flow = account.Engine == SpotifyEngine.Soloist && context.Continuation is not null;
+        if (account.Engine == SpotifyEngine.Soloist)
+        {
+            try
+            {
+                return await ResolveSoloistAsync(account, item, duration, context, cancellationToken);
+            }
+            catch
+            {
+                if (!context.Preload)
+                {
+                    _pool.Release(playerId);
+                }
+
+                throw;
+            }
+        }
 
         // go-librespot tracks of known length are seekable: the encoding has a constant bitrate, so a byte range is a
         // time range and the track starts there.
-        long? length = !flow && duration is { } trackDuration && account.Engine != SpotifyEngine.Soloist
-            ? (long)(trackDuration.TotalSeconds * LibrespotManager.EncodedBytesPerSecond)
-            : null;
+        long? length = duration is { } trackDuration ? (long)(trackDuration.TotalSeconds * LibrespotManager.EncodedBytesPerSecond) : null;
 
         return new ProducedStreamSource(
             LibrespotManager.ContentType,
             (output, ct) => WriteAsync(output, context.StartPosition, ct),
-            Continuous: flow,
             Length: length,
             WriteFromAsync: (output, offset, ct) => WriteAsync(output, TimeSpan.FromSeconds(offset / (double)LibrespotManager.EncodedBytesPerSecond), ct));
 
@@ -386,30 +397,38 @@ public sealed class SpotifyProvider : IMusicProvider
 
             try
             {
-                if (account.Engine == SpotifyEngine.Soloist)
-                {
-                    await RequireSoloist().StreamTracksAsync(account, new SoloistTrack(item.Id, duration), start, output, async (offset, token) =>
-                    {
-                        if (context.Continuation is not { } continuation
-                            || await continuation.ContinueAsync(i => i.Ref.Provider == Id && i.Type == MediaType.Track, offset, token) is not { } next)
-                        {
-                            return null;
-                        }
-
-                        return new SoloistTrack(next.Ref.Id, next.Duration ?? (_seen.TryGetValue(next.Ref, out var seen) ? seen.Duration : null));
-                    }, ct);
-                }
-                else
-                {
-                    var daemon = await _librespot.GetDaemonAsync(account, ct);
-                    await _librespot.StreamTrackAsync(daemon, item.Id, duration, start, output, ct);
-                }
+                var daemon = await _librespot.GetDaemonAsync(account, ct);
+                await _librespot.StreamTrackAsync(daemon, item.Id, duration, start, output, ct);
             }
             finally
             {
                 _pool.StreamEnded(account.Id, playerId);
             }
         }
+    }
+
+    /// <summary>
+    /// A Soloist track is captured into memory, faster than it plays, and served as a WAV file of the track's length: players
+    /// show its time and seek in it themselves, and the next queue item is captured while this one still plays.
+    /// </summary>
+    private async Task<StreamSource> ResolveSoloistAsync(SpotifyAccount account, MediaItemRef item, TimeSpan? duration, PlaybackContext context, CancellationToken cancellationToken)
+    {
+        // The file has the track's length, so it must be known.
+        duration ??= (await GetItemAsync(item, cancellationToken))?.Duration;
+        if (duration is not { } length || length <= TimeSpan.Zero)
+        {
+            throw new InvalidOperationException($"The length of Spotify track {item.Id} is unknown.");
+        }
+
+        var playerId = context.PlayerId;
+        var lease = new SoloistLease(() => _pool.StreamStarted(account.Id, playerId), () => _pool.StreamEnded(account.Id, playerId));
+        var buffer = await RequireSoloist().OpenTrackAsync(account, item.Id, length, playerId, context.Preload, lease, cancellationToken);
+        return new ProducedStreamSource(
+            "audio/wav",
+            (output, ct) => buffer.WriteWavAsync(output, 0, ct),
+            Length: buffer.FileLength,
+            WriteFromAsync: buffer.WriteWavAsync,
+            RandomAccess: true);
     }
 
     private async Task<BrowseResult> BrowseFolderAsync(string folderId, CancellationToken cancellationToken)

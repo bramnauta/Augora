@@ -46,6 +46,9 @@ public sealed class PlayerManager : IHostedService
     /// <summary>Raised when media on a player ended by itself; the queue uses this to advance.</summary>
     public event EventHandler<(IPlayer Player, PlaybackEndReason Reason)>? PlaybackEnded;
 
+    /// <summary>Raised when a player went on to the item it had preloaded (<see cref="IPreloadingPlayer"/>).</summary>
+    public event EventHandler<(IPlayer Player, PlayMedia Media)>? PreloadStarted;
+
     /// <summary>Raised when the status of a player changed (state, position, item).</summary>
     public event EventHandler<IPlayer>? StatusChanged;
 
@@ -92,6 +95,11 @@ public sealed class PlayerManager : IHostedService
         _logger.LogInformation("Player {Name} ({Id}) added", player.Name, player.Id);
         player.StatusChanged += OnStatusChanged;
         player.PlaybackEnded += OnPlaybackEnded;
+        if (player is IPreloadingPlayer preloading)
+        {
+            preloading.PreloadStarted += OnPreloadStarted;
+        }
+
         Publish(_events.PlayerUpdatedAsync(ToDto(player)));
     }
 
@@ -105,6 +113,11 @@ public sealed class PlayerManager : IHostedService
         _logger.LogInformation("Player {Name} ({Id}) removed", player.Name, player.Id);
         player.StatusChanged -= OnStatusChanged;
         player.PlaybackEnded -= OnPlaybackEnded;
+        if (player is IPreloadingPlayer preloading)
+        {
+            preloading.PreloadStarted -= OnPreloadStarted;
+        }
+
         Publish(_events.PlayerRemovedAsync(player.Id));
     }
 
@@ -122,6 +135,14 @@ public sealed class PlayerManager : IHostedService
         if (sender is IPlayer player)
         {
             PlaybackEnded?.Invoke(this, (player, e.Reason));
+        }
+    }
+
+    private void OnPreloadStarted(object? sender, PlayMedia media)
+    {
+        if (sender is IPlayer player)
+        {
+            PreloadStarted?.Invoke(this, (player, media));
         }
     }
 

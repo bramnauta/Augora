@@ -14,16 +14,14 @@ namespace Augora.Providers.Spotify.Soloist;
 
 /// <summary>
 /// Plays Spotify through Spotify Soloist, Spotify's own headless client. Soloist only outputs to PipeWire or
-/// PulseAudio, so a private PulseAudio daemon gets a null sink per account and ffmpeg records its monitor.
+/// PulseAudio, so a private PulseAudio daemon gets a pipe sink per account, whose FIFO <see cref="SoloistCapture"/> reads.
 /// </summary>
 /// <remarks>
 /// Spotify does not allow redistributing Soloist: it is downloaded from Spotify's CDN after the user's consent and
-/// replaced before a build expires (90 days). One track per process (<c>--single-track</c>), so the process ending is
-/// the end of the track.
+/// replaced before a build expires (90 days). One long-running process per account, controlled over its WebSocket API.
 /// </remarks>
 internal sealed partial class SoloistManager(
     IHttpClientFactory httpClientFactory,
-    IOptions<SpotifyOptions> options,
     IOptions<AugoraOptions> coreOptions,
     IHostEnvironment environment,
     ILoggerFactory loggerFactory) : IAsyncDisposable
@@ -33,13 +31,6 @@ internal sealed partial class SoloistManager(
     private const int ExitBuildExpired = 10;
     private static readonly TimeSpan BuildLifetime = TimeSpan.FromDays(90);
     private static readonly TimeSpan RenewBefore = TimeSpan.FromDays(7);
-    private static readonly TimeSpan DrainTime = TimeSpan.FromSeconds(1.5);
-
-    // How long before the end of a track the next one starts: keeps autoplay out, costs at most this much of the tail.
-    private static readonly TimeSpan NextTrackLead = TimeSpan.FromMilliseconds(250);
-
-    // After a seek, how long the recording is still dropped: ffmpeg's own delay is around half a second.
-    private static readonly TimeSpan SeekSettle = TimeSpan.FromMilliseconds(600);
 
     private readonly ILogger _logger = loggerFactory.CreateLogger<SoloistManager>();
     private readonly SemaphoreSlim _installLock = new(1, 1);
@@ -47,9 +38,8 @@ internal sealed partial class SoloistManager(
     private readonly ConcurrentDictionary<string, Process> _pairing = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SoloistDaemon> _daemons = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _daemonLocks = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, ActiveStream> _streams = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, SoloistCapture> _captures = new(StringComparer.OrdinalIgnoreCase);
     private Process? _pulse;
-    private (TimeSpan Duration, byte[] Data)? _preroll;
 
     public static bool IsSupported => OperatingSystem.IsLinux();
 
@@ -116,390 +106,32 @@ internal sealed partial class SoloistManager(
     public bool IsPaired(SpotifyAccount account) => File.Exists(PairedMarker(account));
 
     /// <summary>
-    /// Plays tracks on the account's Soloist daemon and writes them, encoded, to <paramref name="output"/> as one
-    /// stream (flow mode): just before a track ends, <paramref name="next"/> is asked for the next one, which starts
-    /// straight away, so there is no gap and the player does not buffer again. Returns when <paramref name="next"/>
-    /// has nothing more; Soloist is paused then, so it does not continue with autoplay.
+    /// The buffer of a Spotify track for a player, captured through the account's Soloist (see <see cref="SoloistCapture"/>).
+    /// Players read it as a WAV file of the track's length.
     /// </summary>
-    /// <param name="start">Where in <paramref name="first"/> to start (a seek restarts the stream there).</param>
-    /// <param name="next">Gets the stream offset where the next track starts; returns its id and duration, or <c>null</c>.</param>
-    public async Task StreamTracksAsync(
-        SpotifyAccount account,
-        SoloistTrack first,
-        TimeSpan start,
-        Stream output,
-        Func<TimeSpan, CancellationToken, Task<SoloistTrack?>> next,
-        CancellationToken cancellationToken)
+    /// <param name="preload">The track follows the one that plays now: it is captured once that one is.</param>
+    public async Task<TrackBuffer> OpenTrackAsync(
+        SpotifyAccount account, string trackId, TimeSpan duration, string playerId, bool preload, SoloistLease lease, CancellationToken cancellationToken)
     {
-        // One stream per account: Soloist plays one thing, and a stopping stream pauses it. A new stream (another
-        // track chosen, or another player taking the account over) first ends the previous one and waits until it
-        // has cleaned up, so that pause cannot hit the new track.
-        using var superseded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var token = superseded.Token;
-        var mine = new ActiveStream(superseded);
-        ActiveStream? previous = null;
-        _streams.AddOrUpdate(account.Id, mine, (_, old) =>
-        {
-            previous = old;
-            return mine;
-        });
-        if (previous is not null)
-        {
-            previous.Stop();
-            await previous.Done.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        }
-
-        try
-        {
-            await PlayTracksAsync(account, first, start, output, next, token);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            // Replaced by a newer stream for this account: end quietly.
-            _logger.LogInformation("Soloist stream for {Account} replaced by a newer one", account.Id);
-        }
-        finally
-        {
-            mine.Done.TrySetResult();
-            _streams.TryRemove(new KeyValuePair<string, ActiveStream>(account.Id, mine));
-        }
-    }
-
-    private async Task PlayTracksAsync(
-        SpotifyAccount account,
-        SoloistTrack first,
-        TimeSpan start,
-        Stream output,
-        Func<TimeSpan, CancellationToken, Task<SoloistTrack?>> next,
-        CancellationToken cancellationToken)
-    {
-        var sink = SinkName(account);
-        // Soloist cannot start a track further in: it starts at the beginning and seeks, and the recording of that
-        // first moment is dropped.
-        var gate = new GateStream(output, open: start <= TimeSpan.Zero);
         var daemon = await GetDaemonAsync(account, cancellationToken);
-        var watch = new TrackWatch(first);
-        void OnEvent(object? sender, SoloistEvent e) => Volatile.Read(ref watch).Handle(e);
-
-        var pulse = new Dictionary<string, string> { ["PULSE_SERVER"] = $"unix:{PulseSocket}" };
-        var preroll = await GetPrerollAsync(cancellationToken);
-        await output.WriteAsync(preroll, cancellationToken);
-        using var recorder = Start(options.Value.FfmpegPath, RecorderArguments(sink), account.Id, pulse, redirectInput: true, captureOutput: false);
-        var copy = recorder.StandardOutput.BaseStream.CopyToAsync(gate, cancellationToken);
-
-        daemon.EventReceived += OnEvent;
-        var offset = options.Value.SoloistPreroll > TimeSpan.Zero ? options.Value.SoloistPreroll : TimeSpan.Zero;
-        try
+        SoloistCapture? stale = null;
+        SoloistCapture capture;
+        lock (_captures)
         {
-            await daemon.SendAsync("set_volume", new Dictionary<string, object?> { ["volume"] = 100 }, cancellationToken);
-            while (true)
+            if (!_captures.TryGetValue(account.Id, out capture!) || capture.Daemon != daemon)
             {
-                var elapsed = Stopwatch.StartNew();
-                await daemon.SendAsync("play", new Dictionary<string, object?> { ["uri"] = watch.Uri }, cancellationToken);
-                if (await Task.WhenAny(watch.Started.Task, watch.Ended.Task, Task.Delay(TimeSpan.FromSeconds(30), cancellationToken)) != watch.Started.Task)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (watch.Ended.Task.IsFaulted)
-                    {
-                        await watch.Ended.Task;
-                    }
-
-                    throw new InvalidOperationException($"Soloist did not start {watch.Uri}: {Clean(daemon.LastError)}");
-                }
-
-                _logger.LogInformation("Soloist plays {Uri} after {Milliseconds} ms", watch.Uri, elapsed.ElapsedMilliseconds);
-                var dropped = TimeSpan.Zero;
-                if (!gate.IsOpen)
-                {
-                    await daemon.SendAsync("seek", new Dictionary<string, object?> { ["position_ms"] = (long)start.TotalMilliseconds }, cancellationToken);
-                    watch.Seeked(start);
-                    // Let the audio from before the seek pass through PulseAudio and ffmpeg.
-                    await Task.Delay(SeekSettle, cancellationToken);
-                    dropped = watch.PlayedFor;
-                    gate.Open();
-                    _logger.LogInformation("Soloist seeked {Uri} to {Position}", watch.Uri, start);
-                }
-
-                var end = await WaitForEndAsync(watch, cancellationToken);
-                offset += watch.PlayedFor - dropped;
-
-                if (await next(offset, cancellationToken) is { } following)
-                {
-                    Volatile.Write(ref watch, new TrackWatch(following));
-                    continue;
-                }
-
-                if (end == SoloistEnd.NearEnd)
-                {
-                    // Nothing follows: let the track play out.
-                    await Task.WhenAny(watch.Ended.Task, Task.Delay(TimeSpan.FromSeconds(5), cancellationToken));
-                    cancellationToken.ThrowIfCancellationRequested();
-                }
-
-                if (end != SoloistEnd.NextTrack)
-                {
-                    // The null sink plays in real time: let the last audio arrive.
-                    await Task.Delay(DrainTime, cancellationToken);
-                }
-
-                break;
-            }
-
-            await PauseQuietlyAsync(daemon);
-            await recorder.StandardInput.WriteAsync("q");
-            await recorder.StandardInput.FlushAsync(cancellationToken);
-            await copy.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            // The player went away (stop, skip, other source) or a newer stream takes over: stop Soloist before that
-            // one starts, so the account is not streaming for nothing.
-            await PauseQuietlyAsync(daemon);
-            throw;
-        }
-        finally
-        {
-            daemon.EventReceived -= OnEvent;
-            Kill(recorder);
-        }
-    }
-
-    /// <summary>Drops what is written until it is opened.</summary>
-    private sealed class GateStream(Stream inner, bool open) : Stream
-    {
-        private volatile bool _open = open;
-
-        public bool IsOpen => _open;
-
-        public void Open() => _open = true;
-
-        public override bool CanRead => false;
-
-        public override bool CanSeek => false;
-
-        public override bool CanWrite => true;
-
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush() => inner.Flush();
-
-        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
-
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count)
-        {
-            if (_open)
-            {
-                inner.Write(buffer, offset, count);
+                stale = capture;
+                capture = new SoloistCapture(daemon, FifoPath(SinkName(account)), account.Id, _logger);
+                _captures[account.Id] = capture;
             }
         }
 
-        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
-            _open ? inner.WriteAsync(buffer, cancellationToken) : ValueTask.CompletedTask;
-    }
-
-    /// <summary>The stream that currently uses an account's Soloist.</summary>
-    private sealed class ActiveStream(CancellationTokenSource cancellation)
-    {
-        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public void Stop()
+        if (stale is not null)
         {
-            try
-            {
-                cancellation.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Already finished.
-            }
-        }
-    }
-
-    /// <summary>
-    /// Waits until the track is about to end (by its duration and the reported position) or ended by itself. Starting
-    /// the next track a moment early keeps Soloist from playing an autoplay track in between.
-    /// </summary>
-    private static async Task<SoloistEnd> WaitForEndAsync(TrackWatch watch, CancellationToken cancellationToken)
-    {
-        var safety = (watch.Duration ?? TimeSpan.FromMinutes(30)) + TimeSpan.FromSeconds(30);
-        while (true)
-        {
-            // Task.WhenAny does not throw for a cancelled delay: without this a replaced stream would spin here.
-            cancellationToken.ThrowIfCancellationRequested();
-            var wait = safety - watch.PlayedFor;
-            if (watch.Duration is { } duration)
-            {
-                var remaining = duration - watch.Position;
-                if (remaining <= NextTrackLead)
-                {
-                    return SoloistEnd.NearEnd;
-                }
-
-                wait = remaining - NextTrackLead < TimeSpan.FromSeconds(1) ? remaining - NextTrackLead : TimeSpan.FromSeconds(1);
-            }
-
-            if (wait <= TimeSpan.Zero)
-            {
-                return SoloistEnd.Stopped;
-            }
-
-            if (await Task.WhenAny(watch.Ended.Task, Task.Delay(wait, cancellationToken)) == watch.Ended.Task)
-            {
-                return await watch.Ended.Task;
-            }
-        }
-    }
-
-    /// <summary>Events of the track that is playing: when it started, where it is, and how it ended.</summary>
-    private sealed class TrackWatch(SoloistTrack track)
-    {
-        // Time spent playing (the audio this track added to the stream), and time since the last known position.
-        private readonly Stopwatch _played = new();
-        private readonly Stopwatch _sincePosition = new();
-        private bool _current;
-        private bool _playing;
-        private long _positionMs;
-
-        public string Uri { get; } = $"spotify:track:{track.Id}";
-
-        public TimeSpan? Duration { get; } = track.Duration;
-
-        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public TaskCompletionSource<SoloistEnd> Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        /// <summary>The position in the track: the last reported position plus the time played since.</summary>
-        public TimeSpan Position => TimeSpan.FromMilliseconds(_positionMs) + _sincePosition.Elapsed;
-
-        public TimeSpan PlayedFor => _played.Elapsed;
-
-        /// <summary>Soloist was asked to seek: count from there until it reports the position itself.</summary>
-        public void Seeked(TimeSpan position)
-        {
-            _positionMs = (long)position.TotalMilliseconds;
-            if (_playing)
-            {
-                _sincePosition.Restart();
-            }
+            await stale.DisposeAsync();
         }
 
-        public void Handle(SoloistEvent e)
-        {
-            switch (e.Type)
-            {
-                case "track_changed" or "playback_state" when e.Uri is not null:
-                    if (e.Uri == Uri)
-                    {
-                        _current = true;
-                    }
-                    else if (_current)
-                    {
-                        // Autoplay moved on to another track: ours is over.
-                        Ended.TrySetResult(SoloistEnd.NextTrack);
-                    }
-
-                    if (e.Type == "playback_state")
-                    {
-                        goto case "playback_changed";
-                    }
-
-                    break;
-                case "playback_changed":
-                    if (e.Status == "playing" && _current && !_playing)
-                    {
-                        _playing = true;
-                        _played.Start();
-                        _sincePosition.Start();
-                        Started.TrySetResult();
-                    }
-                    else if (e.Status is "idle" or "paused" && _playing)
-                    {
-                        _playing = false;
-                        _played.Stop();
-                        _sincePosition.Stop();
-                        Ended.TrySetResult(SoloistEnd.Stopped);
-                    }
-
-                    break;
-                case "position_sync" when e.PositionMs is { } position && _current:
-                    _positionMs = position;
-                    if (_playing)
-                    {
-                        _sincePosition.Restart();
-                    }
-                    else
-                    {
-                        _sincePosition.Reset();
-                    }
-
-                    break;
-                case "error" when !_playing:
-                    Ended.TrySetException(new InvalidOperationException($"Soloist could not play {Uri}: {e.Message}"));
-                    break;
-            }
-        }
-    }
-
-    /// <summary>
-    /// ffmpeg recording the account's sink as bare MP3 frames (no ID3 or Xing header), so they can follow
-    /// <see cref="GetPrerollAsync"/>. The monitor only delivers audio while something plays, so the recording starts
-    /// with the track. No silenceremove: in ffmpeg 6 it holds back all audio. Small capture fragments and per-packet
-    /// flushing keep ffmpeg's own delay around half a second.
-    /// </summary>
-    internal static List<string> RecorderArguments(string sink) =>
-    [
-        "-hide_banner", "-loglevel", "error",
-        "-fragment_size", "1024", "-f", "pulse", "-i", $"{sink}.monitor",
-        "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "320k",
-        "-id3v2_version", "0", "-write_xing", "0", "-flush_packets", "1", "-f", "mp3", "pipe:1",
-    ];
-
-    /// <summary>
-    /// Silence in the same MP3 format as the recording, sent at once before it. Soloist plays in real time while Cast
-    /// devices wait for a few seconds of audio before they start: the burst fills that buffer immediately, so the
-    /// music starts that much sooner. Encoded once and cached.
-    /// </summary>
-    private async Task<byte[]> GetPrerollAsync(CancellationToken cancellationToken)
-    {
-        var preroll = options.Value.SoloistPreroll;
-        if (preroll <= TimeSpan.Zero)
-        {
-            return [];
-        }
-
-        if (_preroll is { } cached && cached.Duration == preroll)
-        {
-            return cached.Data;
-        }
-
-        var seconds = preroll.TotalSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
-        var start = new ProcessStartInfo(options.Value.FfmpegPath,
-        [
-            "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", $"anullsrc=r=44100:cl=stereo:d={seconds}",
-            "-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "0", "-write_xing", "0", "-f", "mp3", "pipe:1",
-        ])
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-        };
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("ffmpeg did not start.");
-        using var silence = new MemoryStream();
-        await process.StandardOutput.BaseStream.CopyToAsync(silence, cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
-        _preroll = (preroll, silence.ToArray());
-        return _preroll.Value.Data;
+        return capture.Open(trackId, duration, playerId, preload, lease);
     }
 
     private async Task<SoloistDaemon> GetDaemonAsync(SpotifyAccount account, CancellationToken cancellationToken)
@@ -554,32 +186,20 @@ internal sealed partial class SoloistManager(
         }
     }
 
-    private async Task PauseQuietlyAsync(SoloistDaemon daemon)
-    {
-        try
-        {
-            await daemon.SendAsync("pause", null, CancellationToken.None);
-        }
-        catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or InvalidOperationException or ObjectDisposedException)
-        {
-            _logger.LogDebug(ex, "Pausing Soloist failed");
-        }
-    }
-
-    private enum SoloistEnd
-    {
-        /// <summary>Paused or idle: the track played out (or was stopped).</summary>
-        Stopped,
-
-        /// <summary>Soloist moved on to an autoplay track by itself.</summary>
-        NextTrack,
-
-        /// <summary>The track is about to end; the next one can start now.</summary>
-        NearEnd,
-    }
-
     public async ValueTask DisposeAsync()
     {
+        List<SoloistCapture> captures;
+        lock (_captures)
+        {
+            captures = [.. _captures.Values];
+            _captures.Clear();
+        }
+
+        foreach (var capture in captures)
+        {
+            await capture.DisposeAsync();
+        }
+
         foreach (var process in _pairing.Values)
         {
             Kill(process);
@@ -604,6 +224,17 @@ internal sealed partial class SoloistManager(
     public void Forget(SpotifyAccount account)
     {
         StopPairing(account);
+        SoloistCapture? capture;
+        lock (_captures)
+        {
+            _captures.Remove(account.Id, out capture);
+        }
+
+        if (capture is not null)
+        {
+            _ = capture.DisposeAsync().AsTask();
+        }
+
         if (_daemons.TryRemove(account.Id, out var daemon))
         {
             _ = daemon.DisposeAsync().AsTask();
@@ -690,7 +321,10 @@ internal sealed partial class SoloistManager(
             ? new DateTimeOffset(date, TimeSpan.Zero)
             : null;
 
-    /// <summary>Starts the private PulseAudio daemon when needed and adds the account's null sink.</summary>
+    /// <summary>
+    /// Starts the private PulseAudio daemon when needed and adds the account's pipe sink. Its FIFO is clocked by the
+    /// reader: Soloist plays exactly as fast as <see cref="SoloistCapture"/> reads.
+    /// </summary>
     private async Task EnsureSinkAsync(string sink, CancellationToken cancellationToken)
     {
         await _audioLock.WaitAsync(cancellationToken);
@@ -728,7 +362,10 @@ internal sealed partial class SoloistManager(
             if (!sinks.Split('\n').Any(l => l.Split('\t') is [_, var name, ..] && name == sink))
             {
                 var (exit, output) = await RunAsync("pactl",
-                    ["load-module", "module-null-sink", $"sink_name={sink}", "rate=44100", "channels=2", "format=s16le"], server, cancellationToken);
+                [
+                    "load-module", "module-pipe-sink", $"sink_name={sink}", $"file={FifoPath(sink)}",
+                    $"rate={Pcm.SampleRate}", $"channels={Pcm.Channels}", "format=s16le",
+                ], server, cancellationToken);
                 if (exit != 0)
                 {
                     throw new InvalidOperationException($"Creating the audio sink for Soloist failed: {output.Trim()}");
@@ -740,6 +377,9 @@ internal sealed partial class SoloistManager(
             _audioLock.Release();
         }
     }
+
+    /// <summary>The FIFO of a pipe sink (PulseAudio creates it; its module arguments cannot hold spaces).</summary>
+    private string FifoPath(string sink) => Path.Combine(PulseDirectory, $"{sink}.pcm");
 
     private string AccountDirectory(SpotifyAccount account) => Path.Combine(Root, "accounts", account.Id);
 

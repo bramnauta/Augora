@@ -38,6 +38,12 @@ public sealed class QueueManager
     private readonly GroupMembership _membership;
     private readonly ConcurrentDictionary<string, string> _lastUsers = new(StringComparer.OrdinalIgnoreCase);
 
+    // Per player: the stream of the item that follows the current one, prepared while the current one plays.
+    private readonly ConcurrentDictionary<string, Prepared> _prepared = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <param name="Media">What the player got ahead (<see cref="IPreloadingPlayer"/>); <c>null</c> when it got nothing.</param>
+    private sealed record Prepared(string QueueItemId, StreamSource Stream, StreamSession? Session, PlayMedia? Media);
+
     public QueueManager(
         PlayerManager players,
         LibraryService library,
@@ -64,6 +70,7 @@ public sealed class QueueManager
         _logger = logger;
 
         _players.PlaybackEnded += OnPlaybackEnded;
+        _players.PreloadStarted += OnPreloadStarted;
     }
 
     /// <summary>A queue was changed and saved: its items, current item, shuffle or repeat.</summary>
@@ -659,17 +666,22 @@ public sealed class QueueManager
 
         var continuation = new QueueContinuation(this, player, queue.Items[index].Id);
         StreamSource stream;
-        try
+        if (_prepared.TryRemove(player.Id, out var prepared) && prepared.QueueItemId == queue.Items[index].Id
+            && startPosition == TimeSpan.Zero && takeoverPlayerId is null)
         {
-            stream = await provider.ResolveStreamAsync(item.Ref, new PlaybackContext(player.Id, userId, takeoverPlayerId, continuation, startPosition), cancellationToken) switch
-            {
-                HttpStreamSource http => await _resolver.ResolveAsync(http, cancellationToken),
-                var other => other,
-            };
+            // The item was prepared while the previous one played (a Spotify track already captured): no new stream.
+            stream = prepared.Stream;
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or NotSupportedException)
+        else
         {
-            throw new AugoraException(ErrorCodes.PlaybackFailed, $"Could not open the stream for '{item.Name}': {ex.Message}", 502, ex);
+            try
+            {
+                stream = await ResolveAsync(provider, item, new PlaybackContext(player.Id, userId, takeoverPlayerId, continuation, startPosition), cancellationToken);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or NotSupportedException)
+            {
+                throw new AugoraException(ErrorCodes.PlaybackFailed, $"Could not open the stream for '{item.Name}': {ex.Message}", 502, ex);
+            }
         }
 
         Uri url;
@@ -700,6 +712,124 @@ public sealed class QueueManager
         if (startPosition == TimeSpan.Zero && userId is not null)
         {
             await ResumeProgressAsync(player, provider, item, userId, cancellationToken);
+        }
+
+        if (!continuous)
+        {
+            await PrepareNextAsync(player, queue, cancellationToken);
+        }
+    }
+
+    private async Task<StreamSource> ResolveAsync(IMusicProvider provider, MediaItem item, PlaybackContext context, CancellationToken cancellationToken) =>
+        await provider.ResolveStreamAsync(item.Ref, context, cancellationToken) switch
+        {
+            HttpStreamSource http => await _resolver.ResolveAsync(http, cancellationToken),
+            var other => other,
+        };
+
+    /// <summary>
+    /// Gapless playback: prepares the stream of the item that follows the current one (a Spotify track is captured as
+    /// soon as the current one is complete), and hands it to a player with a queue of its own, which starts it the moment
+    /// the current one ends. Called after every change of the queue; does nothing when the right item is prepared already.
+    /// </summary>
+    private async Task PrepareNextAsync(IPlayer player, PlayerQueue queue, CancellationToken cancellationToken)
+    {
+        if (_membership.GetGroup(player.Id) is not null || queue.CurrentIndex is null)
+        {
+            await DropPreparedAsync(player, cancellationToken);
+            return;
+        }
+
+        try
+        {
+            await FillAutoplayAsync(queue, explicitNext: false, cancellationToken);
+            if (queue.GetNextIndexAfterEnd() is not { } nextIndex)
+            {
+                await DropPreparedAsync(player, cancellationToken);
+                return;
+            }
+
+            var entry = queue.Items[nextIndex];
+            if (_prepared.TryGetValue(player.Id, out var existing) && existing.QueueItemId == entry.Id)
+            {
+                return;
+            }
+
+            await DropPreparedAsync(player, cancellationToken);
+            var item = entry.Item;
+            var provider = _library.GetProvider(item.Ref.Provider);
+            var userId = _lastUsers.GetValueOrDefault(player.Id);
+            var stream = await ResolveAsync(provider, item, new PlaybackContext(player.Id, userId, Preload: true), cancellationToken);
+
+            StreamSession? session = null;
+            PlayMedia? media = null;
+            if (player is IPreloadingPlayer preloading && !stream.IsLive && stream is not ResolvedStream { Direct: true })
+            {
+                session = _sessions.Create(player.Id, stream, preload: true);
+                media = MediaFor(item, _urls.GetStreamUrl(session), session.RelativePath, stream.GetContentType(), isLive: false, continuous: false);
+                await preloading.PreloadAsync(media, cancellationToken);
+            }
+
+            _prepared[player.Id] = new Prepared(entry.Id, stream, session, media);
+            _logger.LogInformation("Prepared {Item} to follow on {Player}{Ahead}", item.Ref, player.Name, media is null ? "" : " (preloaded on the player)");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Without it the next item starts as usual when the current one ends.
+            _logger.LogInformation("Preparing the next item on {Player} failed: {Message}", player.Name, ex.Message);
+        }
+    }
+
+    private async Task DropPreparedAsync(IPlayer player, CancellationToken cancellationToken)
+    {
+        if (!_prepared.TryRemove(player.Id, out var prepared) || prepared.Media is null || player is not IPreloadingPlayer preloading)
+        {
+            return;
+        }
+
+        try
+        {
+            await preloading.PreloadAsync(null, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Removing the preloaded item from {Player} failed", player.Name);
+        }
+    }
+
+    /// <summary>The player went on to the item it had preloaded: that item is current now, and the one after it is prepared.</summary>
+    private async void OnPreloadStarted(object? sender, (IPlayer Player, PlayMedia Media) e)
+    {
+        try
+        {
+            await WithQueueAsync(e.Player.Id, async (queue, ct) =>
+            {
+                if (!_prepared.TryGetValue(e.Player.Id, out var prepared) || prepared.Media?.StreamUrl != e.Media.StreamUrl)
+                {
+                    return queue.ToDto();
+                }
+
+                _prepared.TryRemove(e.Player.Id, out _);
+                var index = queue.Items.ToList().FindIndex(i => i.Id == prepared.QueueItemId);
+                if (index < 0)
+                {
+                    return queue.ToDto();
+                }
+
+                queue.SetCurrent(index);
+                if (prepared.Session is { } session)
+                {
+                    _sessions.Promote(session);
+                }
+
+                _logger.LogInformation("{Player} went on to {Item} without a gap", e.Player.Name, queue.Items[index].Item.Ref);
+                await PrepareNextAsync(e.Player, queue, ct);
+                return queue.ToDto();
+            }, persist: true, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Following the preloaded item on {Player} failed", e.Player.Name);
         }
     }
 
@@ -845,7 +975,15 @@ public sealed class QueueManager
 
             try
             {
-                return await action(queue, cancellationToken);
+                var result = await action(queue, cancellationToken);
+                if (persist && _prepared.ContainsKey(player.Id))
+                {
+                    // The queue changed while the next item was prepared: shuffle, a removed or added item, repeat.
+                    await PrepareNextAsync(player, queue, cancellationToken);
+                    result = queue.ToDto();
+                }
+
+                return result;
             }
             finally
             {

@@ -95,6 +95,23 @@ public interface IContinuousStreamPlayer
     void AddSegment(PlayMedia media, TimeSpan streamOffset);
 }
 
+/// <summary>
+/// A player with a queue of its own (a Cast receiver): it gets the next item ahead and starts it by itself the moment
+/// the current one ends, without a gap. Augora's queue stays in charge; the player only ever holds the current item and
+/// the next.
+/// </summary>
+public interface IPreloadingPlayer
+{
+    /// <summary>
+    /// The item to play after the current one, replacing what was preloaded before; <c>null</c> removes it (end of the
+    /// queue, or the queue changed).
+    /// </summary>
+    Task PreloadAsync(PlayMedia? next, CancellationToken cancellationToken);
+
+    /// <summary>The current item ended and the player went on to the preloaded one (no <c>PlaybackEnded</c> for this).</summary>
+    event EventHandler<PlayMedia>? PreloadStarted;
+}
+
 /// <summary>Which item of a continuous stream plays at a stream position.</summary>
 public sealed class StreamSegments
 {

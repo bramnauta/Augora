@@ -133,8 +133,11 @@ terugkomt.
 
 De app draait met `host_network` (mDNS voor Spotify Connect en Cast, geen macvlan nodig). De HA-mappen
 `/media` en `/share` zijn als muziekmappen gekoppeld; Spotify-client-id, TuneIn-gebruikersnaam en de
-stream-/publieke URL stel je in onder de app-configuratie. Verhoog `version` in `ha-app/config.yaml`
-bij elke release, anders biedt Home Assistant geen update aan.
+stream-/publieke URL stel je in onder de app-configuratie. Verhoog bij elke release `version` in
+`ha-app/config.yaml` en in `custom_components/augora/manifest.json` (beide hetzelfde) en zet een sectie
+`## <versie>` in `ha-app/CHANGELOG.md`, anders biedt Home Assistant geen update aan. De workflow `Release`
+maakt dan een GitHub-release met die versie en die sectie als release notes; daaruit halen HACS en de
+Marketplace het versienummer en de changelog van de integratie (zonder release tonen ze een commit-hash).
 
 ### Integratie
 

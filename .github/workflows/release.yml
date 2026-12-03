@@ -1,0 +1,51 @@
+name: Release
+
+# Creates a GitHub release for every new version, so HACS and the Home Assistant Marketplace show a version
+# number and release notes for the integration instead of a commit hash. The version is the one in
+# custom_components/augora/manifest.json (keep ha-app/config.yaml the same); the notes are that version's
+# section of ha-app/CHANGELOG.md. A version that already has a release is left alone.
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/augora/manifest.json
+      - ha-app/config.yaml
+      - ha-app/CHANGELOG.md
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version and notes
+        id: version
+        run: |
+          version=$(jq -r .version custom_components/augora/manifest.json)
+          app=$(sed -n 's/^version: "\(.*\)"/\1/p' ha-app/config.yaml)
+          if [ "$version" != "$app" ]; then
+            echo "::error::manifest.json has $version, ha-app/config.yaml has $app: give both the same version."
+            exit 1
+          fi
+          # The lines under "## <version>" up to the next "## ".
+          awk -v v="$version" '$0 == "## " v {found=1; next} /^## / {if (found) exit} found' ha-app/CHANGELOG.md > notes.md
+          if [ ! -s notes.md ] || ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::ha-app/CHANGELOG.md has no section \"## $version\"."
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          if gh release view "$VERSION" > /dev/null 2>&1; then
+            echo "Release $VERSION already exists."
+            exit 0
+          fi
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md

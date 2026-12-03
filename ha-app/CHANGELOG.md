@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.8
+
+- The Cast receiver buttons now also show on a Nest Hub when the device does not report a touch screen, and no longer wait for the load event of the media.
+
 ## 0.3.7
 
 - Fixed the buttons on the Cast receiver not showing on a Nest Hub: the receiver now asks the device whether it has a touch screen.

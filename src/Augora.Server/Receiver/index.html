@@ -145,9 +145,16 @@
         listen('PLAYER_LOAD_COMPLETE', () => document.body.classList.add('playing'));
         listen('MEDIA_FINISHED', () => { document.body.classList.remove('playing'); closePicker(); });
         listen('MEDIA_STATUS', event => {
-            if (event.mediaStatus && event.mediaStatus.playerState === 'IDLE') {
+            if (!event.mediaStatus) {
+                return;
+            }
+
+            // Do not depend on the load event alone: the buttons belong to anything that is not idle.
+            if (event.mediaStatus.playerState === 'IDLE') {
                 document.body.classList.remove('playing');
                 closePicker();
+            } else {
+                document.body.classList.add('playing');
             }
         });
 
@@ -160,15 +167,18 @@
             }
         });
 
-        // The device itself knows whether it has a touch screen; the browser checks above do not always see it.
+        // The device itself knows whether it has a touch screen. Only a device that says it has none (a TV) stays
+        // without buttons; when it cannot say, the buttons are shown.
         function detectTouch() {
             try {
+                const key = cast.framework.system.DeviceCapabilities.TOUCH_INPUT_SUPPORTED;
                 const capabilities = context.getDeviceCapabilities();
-                if (capabilities && capabilities[cast.framework.system.DeviceCapabilities.TOUCH_INPUT_SUPPORTED]) {
+                if (!capabilities || capabilities[key] !== false) {
                     document.body.classList.add('touch');
                 }
             } catch (error) {
                 console.warn('Could not read the device capabilities: ' + error);
+                document.body.classList.add('touch');
             }
         }
 

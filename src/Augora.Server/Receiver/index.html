@@ -239,8 +239,11 @@
         intercept('QUEUE_NEXT', () => send('next'));
         intercept('QUEUE_PREV', () => send('previous'));
         intercept('QUEUE_SHUFFLE', () => send('shuffle'));
+        // The documentation says next and previous come in as QUEUE_UPDATE with a jump of 1 or -1.
         intercept('QUEUE_UPDATE', request => {
-            if (request.shuffle !== undefined) {
+            if (typeof request.jump === 'number' && request.jump !== 0) {
+                send(request.jump > 0 ? 'next' : 'previous');
+            } else if (request.shuffle !== undefined) {
                 send('shuffle');
             } else if (request.repeatMode !== undefined) {
                 send('repeat');

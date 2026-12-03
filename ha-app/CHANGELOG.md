@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.11
+
+- Fixed Cast devices (a Nest Hub in particular) dropping their connection to Augora whenever their receiver app stopped or started, which made the player unavailable and Next fail. Augora now only disconnects when the device stops answering.
+- Fixed Next and Previous on the Nest Hub screen doing nothing: the Cast player reports them as a queue jump.
+
 ## 0.3.10
 
 - Tapping the progress bar on the Cast receiver jumps to that point in the item (Spotify restarts the item there, as in the rest of Augora).

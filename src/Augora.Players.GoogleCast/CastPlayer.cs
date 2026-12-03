@@ -452,12 +452,59 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
             var channel = new ReceiverChannel(_loggerFactory.CreateLogger("Augora.CastReceiver"), OnReceiverMessage) { Client = client };
             var field = typeof(ChromecastClient).GetField("<Channels>k__BackingField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
                 ?? throw new InvalidOperationException("Sharpcaster has no channel list.");
-            var channels = (IEnumerable<IChromecastChannel>)field.GetValue(client)!;
-            field.SetValue(client, channels.Append(channel).ToList());
+            var channels = ((IEnumerable<IChromecastChannel>)field.GetValue(client)!).ToList();
+
+            // Sharpcaster drops the whole connection on any CLOSE, also the one of a receiver app that stops or is
+            // replaced; that is a virtual connection, and the device itself is still there.
+            var close = new ConnectionCloseChannel(_loggerFactory.CreateLogger("Augora.CastConnection"), Name) { Client = client };
+            var index = channels.FindIndex(c => c is ConnectionChannel);
+            if (index >= 0)
+            {
+                channels[index] = close;
+            }
+
+            channels.Add(channel);
+            field.SetValue(client, channels);
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Reflection.TargetException or InvalidCastException or NullReferenceException)
         {
             _logger.LogWarning(ex, "The buttons on the receiver of {Name} will not work", Name);
+        }
+    }
+
+    /// <summary>
+    /// A CLOSE on the connection channel ends one virtual connection (to a receiver app), not the device connection.
+    /// Whether the device is still there is checked with a status request; only when it does not answer the client goes.
+    /// </summary>
+    private sealed class ConnectionCloseChannel(ILogger closeLogger, string deviceName) : ConnectionChannel(closeLogger)
+    {
+        private readonly ILogger _log = closeLogger;
+
+        public override async void OnMessageReceived(string messagePayload, string type)
+        {
+            if (type != "CLOSE")
+            {
+                return;
+            }
+
+            var client = Client as ChromecastClient;
+            _log.LogInformation("{Device}: a connection was closed by the device: {Payload}", deviceName, messagePayload);
+            try
+            {
+                if (client is not null)
+                {
+                    await client.ReceiverChannel.GetChromecastStatusAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                    _log.LogInformation("{Device} still answers; the connection stays", deviceName);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || ex is TaskCanceledException)
+            {
+                _log.LogInformation(ex, "{Device} does not answer after the close; disconnecting", deviceName);
+                if (client is not null)
+                {
+                    await client.DisconnectAsync().ConfigureAwait(false);
+                }
+            }
         }
     }
 

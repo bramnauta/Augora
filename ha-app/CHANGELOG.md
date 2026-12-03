@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10
+
+- Tapping the progress bar on the Cast receiver jumps to that point in the item (Spotify restarts the item there, as in the rest of Augora).
+
 ## 0.3.9
 
 - Moving a stream in the Google Home app (Cast stream transfer) now works: Augora moves the whole queue to the other device instead of only the current track.

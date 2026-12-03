@@ -431,7 +431,8 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
             if (root.TryGetProperty("kind", out var kind) && kind.GetString() == "command" && root.TryGetProperty("action", out var action) && action.GetString() is { } name)
             {
                 var target = root.TryGetProperty("target", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString() : null;
-                ReceiverCommand?.Invoke(this, new ReceiverCommand(name, target));
+                double? position = root.TryGetProperty("position", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.Number ? p.GetDouble() : null;
+                ReceiverCommand?.Invoke(this, new ReceiverCommand(name, target, position));
             }
         }
         catch (System.Text.Json.JsonException ex)

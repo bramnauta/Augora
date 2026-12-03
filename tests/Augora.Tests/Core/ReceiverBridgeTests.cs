@@ -85,6 +85,15 @@ public sealed class ReceiverBridgeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Seek_continues_the_item_at_the_chosen_position()
+    {
+        _hub.Press("seek", position: 90);
+
+        await Eventually(() => Task.FromResult(_hub.Played.Count > 1));
+        Assert.Equal(TimeSpan.FromSeconds(90), _hub.Starts[^1]);
+    }
+
+    [Fact]
     public async Task The_page_is_told_which_players_it_can_move_to()
     {
         _hub.Press("hello");
@@ -138,6 +147,7 @@ public sealed class ReceiverBridgeTests : IAsyncLifetime
         private readonly Lock _lock = new();
         private readonly List<ReceiverState> _states = [];
         private readonly List<string> _played = [];
+        private readonly List<TimeSpan> _starts = [];
         private PlaybackState _state = PlaybackState.Idle;
 
         public string Id { get; } = id;
@@ -155,6 +165,11 @@ public sealed class ReceiverBridgeTests : IAsyncLifetime
         public PlaybackState State
         {
             get { lock (_lock) { return _state; } }
+        }
+
+        public IReadOnlyList<TimeSpan> Starts
+        {
+            get { lock (_lock) { return [.. _starts]; } }
         }
 
         public IReadOnlyList<string> Played
@@ -181,7 +196,7 @@ public sealed class ReceiverBridgeTests : IAsyncLifetime
 
         public event EventHandler<ReceiverCommand>? ReceiverCommand;
 
-        public void Press(string action, string? target = null) => ReceiverCommand?.Invoke(this, new ReceiverCommand(action, target));
+        public void Press(string action, string? target = null, double? position = null) => ReceiverCommand?.Invoke(this, new ReceiverCommand(action, target, position));
 
         public Task SendReceiverStateAsync(ReceiverState state, CancellationToken cancellationToken)
         {
@@ -198,6 +213,7 @@ public sealed class ReceiverBridgeTests : IAsyncLifetime
             lock (_lock)
             {
                 _played.Add(media.ItemUri);
+                _starts.Add(media.StartPosition);
                 _state = PlaybackState.Playing;
             }
 

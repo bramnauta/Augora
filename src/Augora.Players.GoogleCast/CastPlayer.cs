@@ -45,7 +45,10 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
 
     // The item the receiver page shows (the media it was loaded with, or what Augora told it since) and the one that plays now.
     private string? _sentItem;
-    private (string Uri, string Title, string? Artist, string? Image)? _playingItem;
+    private PlayingItem? _playingItem;
+
+    /// <summary>What plays now, as the receiver page shows it. <paramref name="Position"/> is where the item was when this was made.</summary>
+    private sealed record PlayingItem(string Uri, string Title, string? Artist, string? Image, TimeSpan? Duration, TimeSpan? Position, bool Continuous, bool Live);
 
     /// <param name="receiverAppId">The Cast receiver app to play in; its name is what the device shows.</param>
     public CastPlayer(CastDevice device, TimeSpan reconnectInterval, string receiverAppId, ILoggerFactory loggerFactory)
@@ -117,7 +120,7 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
                 _current = media;
                 _endedMediaSession = null;
                 _segments.Reset(media);
-                _sentItem = media.ItemUri;
+                _sentItem = null; // the receiver page gets the first item too, with its position
             }
 
             // A continuous stream changes item without the device knowing: check once a second which one plays.
@@ -355,7 +358,7 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
 
     private void UpdateStatus()
     {
-        (string Uri, string Title, string? Artist, string? Image)? toShow = null;
+        PlayingItem? toShow = null;
         lock (_stateLock)
         {
             _status = BuildStatus();
@@ -378,6 +381,11 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
                 ["title"] = item.Title,
                 ["artist"] = item.Artist,
                 ["image"] = item.Image,
+                // The device's own bar has no length for a continuous stream: the page shows the item's progress itself.
+                ["continuous"] = item.Continuous,
+                ["live"] = item.Live,
+                ["duration"] = item.Duration?.TotalSeconds,
+                ["position"] = item.Position?.TotalSeconds,
             });
         }
     }
@@ -496,7 +504,7 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
             }
 
             _shownItem = current.ItemUri;
-            _playingItem = (current.ItemUri, current.Title, current.Subtitle, current.ImageUrl);
+            _playingItem = new PlayingItem(current.ItemUri, current.Title, current.Subtitle, current.ImageUrl, current.Duration, position, _current?.Continuous == true, current.IsLive);
             nowPlaying = new NowPlayingDto(
                 current.ItemUri,
                 current.Title,

@@ -29,6 +29,12 @@
         .target:focus-visible { background: rgba(187, 134, 252, .35); box-shadow: 0 0 0 .5vh #fff; }
         .button svg { width: 55%; height: 55%; fill: currentColor; }
 
+        /* Progress of the item that plays: the device's own bar has no length in a continuous stream. */
+        #progress { position: fixed; left: 7vw; right: 7vw; bottom: 5vh; z-index: 5; display: none; align-items: center; gap: 2vw; font-size: 3vh; color: #ddd; }
+        body.playing.timed #progress { display: flex; }
+        #bar { flex: 1; height: .8vh; border-radius: .4vh; background: rgba(255, 255, 255, .25); overflow: hidden; }
+        #fill { height: 100%; width: 0; background: var(--accent); }
+
         #picker { position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; background: rgba(18, 18, 18, .96); padding: 5vh 6vw; }
         #picker.open { display: flex; }
         #picker h1 { margin: 0 0 3vh; font-size: 5vh; font-weight: 500; display: flex; justify-content: space-between; align-items: center; }
@@ -47,6 +53,8 @@
     <div id="controls">
         <button class="button" id="move" aria-label="Verplaats"><svg viewBox="0 0 24 24"><path d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg></button>
     </div>
+
+    <div id="progress"><span id="elapsed">0:00</span><div id="bar"><div id="fill"></div></div><span id="total">0:00</span></div>
 
     <div id="picker">
         <h1><span>Verplaats naar</span><button class="close" id="closePicker">Sluiten</button></h1>
@@ -78,7 +86,41 @@
         }
 
         // The title, artist and cover of the item that plays now.
+        // The position of the item in the stream's own time: the item started this many seconds into the stream.
+        let itemStart = 0;
+        let itemDuration = 0;
+
+        function format(seconds) {
+            seconds = Math.max(0, Math.floor(seconds));
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor(seconds % 3600 / 60);
+            const s = String(seconds % 60).padStart(2, '0');
+            return h > 0 ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s;
+        }
+
+        function tick() {
+            if (!document.body.classList.contains('timed')) {
+                return;
+            }
+
+            const position = Math.min(itemDuration, Math.max(0, player.getCurrentTimeSec() - itemStart));
+            $('elapsed').textContent = format(position);
+            $('fill').style.width = (itemDuration > 0 ? position / itemDuration * 100 : 0) + '%';
+        }
+
+        setInterval(tick, 500);
+
         function applyNowPlaying(message) {
+            // Only a continuous stream needs this; a normal item has its length and bar on the device itself.
+            const timed = !!message.continuous && !message.live && message.duration > 0 && message.position !== null && message.position !== undefined;
+            document.body.classList.toggle('timed', timed);
+            if (timed) {
+                itemDuration = message.duration;
+                itemStart = player.getCurrentTimeSec() - message.position;
+                $('total').textContent = format(message.duration);
+                tick();
+            }
+
             const info = player.getMediaInformation();
             if (!info) {
                 return;

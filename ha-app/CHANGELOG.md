@@ -2,7 +2,7 @@
 
 ## 0.3.8
 
-- The Cast receiver buttons now also show on a Nest Hub when the device does not report a touch screen, and no longer wait for the load event of the media.
+- The Cast receiver buttons now show on every device, also on a TV, and can be used with the arrow keys and Enter of a remote. They no longer wait for the load event of the media.
 
 ## 0.3.7
 

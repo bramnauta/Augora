@@ -19,11 +19,14 @@
         #idle { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 4vw; letter-spacing: .3em; color: var(--accent); }
         body.playing #idle { display: none; }
 
-        /* Buttons, for devices with a touch screen (Nest Hub): the stream can be controlled and moved from there. */
+        /* Buttons: touch on a Nest Hub, arrow keys and Enter (remote) on a TV. */
         #controls { position: fixed; top: 2.5vh; right: 2.5vw; z-index: 10; display: none; gap: 1.2vw; }
-        body.playing.touch #controls { display: flex; }
+        body.playing #controls { display: flex; }
         .button { width: 9vh; height: 9vh; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .12); color: #fff; display: flex; align-items: center; justify-content: center; padding: 0; position: relative; }
         .button:active { background: rgba(255, 255, 255, .28); }
+        .button:focus, .target:focus { outline: none; }
+        .button:focus-visible { box-shadow: 0 0 0 .6vh #fff; }
+        .target:focus-visible { background: rgba(187, 134, 252, .35); box-shadow: 0 0 0 .5vh #fff; }
         .button svg { width: 55%; height: 55%; fill: currentColor; }
         .button.on { color: var(--accent); background: rgba(187, 134, 252, .22); }
         .button .one { position: absolute; font-size: 2.4vh; font-weight: 700; display: none; }
@@ -115,6 +118,8 @@
             });
             $('empty').hidden = targets.length > 0;
             $('picker').classList.add('open');
+            const first = list.querySelector('.target');
+            (first || $('closePicker')).focus();
         }
 
         function closePicker() {
@@ -128,9 +133,32 @@
         $('move').addEventListener('click', openPicker);
         $('closePicker').addEventListener('click', closePicker);
 
-        if (navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches || location.search.includes('controls')) {
-            document.body.classList.add('touch');
+        // A remote control: arrows move between the buttons, Enter presses, Back closes the move list.
+        function focusables() {
+            return Array.from(document.querySelectorAll($('picker').classList.contains('open') ? '#targets .target, #closePicker' : '#controls .button'));
         }
+
+        document.addEventListener('keydown', event => {
+            const items = focusables();
+            const index = items.indexOf(document.activeElement);
+            const vertical = $('picker').classList.contains('open');
+            const forward = vertical ? 'ArrowDown' : 'ArrowRight';
+            const backward = vertical ? 'ArrowUp' : 'ArrowLeft';
+            if (event.key === forward || event.key === backward) {
+                if (items.length === 0 || !document.body.classList.contains('playing')) {
+                    return;
+                }
+
+                const step = event.key === forward ? 1 : -1;
+                items[index < 0 ? 0 : (index + step + items.length) % items.length].focus();
+                event.preventDefault();
+            } else if (event.key === 'Escape' || event.key === 'GoBack' || event.key === 'BrowserBack') {
+                if (vertical) {
+                    closePicker();
+                    event.preventDefault();
+                }
+            }
+        });
 
         // An unknown event name throws; that must never stop the receiver from starting.
         function listen(name, handler) {
@@ -167,23 +195,8 @@
             }
         });
 
-        // The device itself knows whether it has a touch screen. Only a device that says it has none (a TV) stays
-        // without buttons; when it cannot say, the buttons are shown.
-        function detectTouch() {
-            try {
-                const key = cast.framework.system.DeviceCapabilities.TOUCH_INPUT_SUPPORTED;
-                const capabilities = context.getDeviceCapabilities();
-                if (!capabilities || capabilities[key] !== false) {
-                    document.body.classList.add('touch');
-                }
-            } catch (error) {
-                console.warn('Could not read the device capabilities: ' + error);
-                document.body.classList.add('touch');
-            }
-        }
-
         // Augora asks for the button state once it is connected.
-        context.addEventListener(cast.framework.system.EventType.READY, () => { detectTouch(); send('hello'); });
+        context.addEventListener(cast.framework.system.EventType.READY, () => send('hello'));
         context.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => send('hello'));
 
         const options = new cast.framework.CastReceiverOptions();

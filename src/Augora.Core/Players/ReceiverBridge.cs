@@ -17,7 +17,10 @@ public interface IReceiverPlayer
     Task SendReceiverStateAsync(ReceiverState state, CancellationToken cancellationToken);
 }
 
-/// <param name="Action"><c>hello</c> (the page is ready), <c>next</c>, <c>previous</c>, <c>shuffle</c>, <c>repeat</c> or <c>transfer</c>.</param>
+/// <param name="Action">
+/// <c>hello</c> (the page is ready), <c>next</c>, <c>previous</c>, <c>shuffle</c>, <c>repeat</c> or <c>transfer</c>; and for a move
+/// started in Google Home: <c>handoffOut</c> (this device is about to be moved away) and <c>handoffIn</c> (this device takes over).
+/// </param>
 /// <param name="Target">For <c>transfer</c>: the player or group to move the stream to.</param>
 public sealed record ReceiverCommand(string Action, string? Target = null);
 
@@ -95,6 +98,16 @@ public sealed class ReceiverBridge(PlayerManager players, QueueManager queues, I
                 case "repeat":
                     var current = (await queues.GetQueueAsync(player.Id, CancellationToken.None)).Repeat;
                     await queues.SetRepeatAsync(player.Id, NextRepeat(current), CancellationToken.None);
+                    break;
+                case "handoffOut":
+                    await queues.PrepareHandoffAsync(player.Id, CancellationToken.None);
+                    return;
+                case "handoffIn":
+                    if (!await queues.CompleteHandoffAsync(player.Id, CancellationToken.None))
+                    {
+                        logger.LogInformation("{Player} was moved to by Google Home, but nothing was waiting to be moved", player.Name);
+                    }
+
                     break;
                 case "transfer" when !string.IsNullOrEmpty(command.Target):
                     await queues.TransferAsync(player.Id, command.Target, CancellationToken.None);

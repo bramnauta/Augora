@@ -125,6 +125,39 @@ public sealed class TransferTests
         Assert.Empty(_livingRoom.Played);
     }
 
+    [Fact]
+    public async Task A_move_started_in_Google_Home_continues_on_the_device_that_takes_over()
+    {
+        await _queues.PlayAsync(_kitchen.Id, "fake:track:1", QueueOption.Replace, Ct, following: ["fake:track:2"]);
+        _kitchen.Position = TimeSpan.FromSeconds(40);
+
+        await _queues.PrepareHandoffAsync(_kitchen.Id, Ct);
+        _kitchen.State = PlaybackState.Idle; // the receiver shuts down before the target is up
+        var moved = await _queues.CompleteHandoffAsync(_livingRoom.Id, Ct);
+
+        Assert.True(moved);
+        Assert.Equal("fake:track:1", _livingRoom.Played.Last().ItemUri);
+        Assert.Equal(TimeSpan.FromSeconds(40), _livingRoom.Played.Last().StartPosition);
+        Assert.Empty((await _queues.GetQueueAsync(_kitchen.Id, Ct)).Items);
+        Assert.Equal(2, (await _queues.GetQueueAsync(_livingRoom.Id, Ct)).Items.Count);
+    }
+
+    [Fact]
+    public async Task A_device_that_starts_without_a_move_waiting_moves_nothing()
+    {
+        Assert.False(await _queues.CompleteHandoffAsync(_livingRoom.Id, Ct));
+        Assert.Empty(_livingRoom.Played);
+    }
+
+    [Fact]
+    public async Task The_device_that_is_moved_away_from_cannot_take_over_its_own_move()
+    {
+        await _queues.PlayAsync(_kitchen.Id, "fake:track:1", QueueOption.Replace, Ct);
+        await _queues.PrepareHandoffAsync(_kitchen.Id, Ct);
+
+        Assert.False(await _queues.CompleteHandoffAsync(_kitchen.Id, Ct));
+    }
+
     private sealed class FakeMusicProvider : IMusicProvider
     {
         public string Id => "fake";

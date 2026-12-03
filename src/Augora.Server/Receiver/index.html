@@ -186,11 +186,34 @@
             }
         });
 
+        // Google Home moves a stream with Cast's stream transfer: this receiver saves its session and shuts down, and the
+        // receiver on the other device resumes it. Augora owns the queue, so it moves the stream itself: the source
+        // says it is going, the target says it is up, and the default resume is dropped.
+        try {
+            const sessionState = cast.framework.messages.MessageType.SESSION_STATE;
+            const resumeSession = cast.framework.messages.MessageType.RESUME_SESSION;
+            if (sessionState !== undefined) {
+                player.setMessageInterceptor(sessionState, request => {
+                    send('handoffOut');
+                    return request;
+                });
+            }
+
+            if (resumeSession !== undefined) {
+                player.setMessageInterceptor(resumeSession, () => {
+                    send('handoffIn');
+                    return null;
+                });
+            }
+        } catch (error) {
+            console.warn('Could not intercept the stream transfer: ' + error);
+        }
+
         function setupControls() {
             try {
                 const commands = cast.framework.messages.Command;
                 let supported = commands.ALL_BASIC_MEDIA;
-                ['QUEUE_NEXT', 'QUEUE_PREV', 'QUEUE_SHUFFLE', 'QUEUE_REPEAT_ALL', 'QUEUE_REPEAT_ONE', 'QUEUE_REPEAT'].forEach(name => {
+                ['STREAM_TRANSFER', 'QUEUE_NEXT', 'QUEUE_PREV', 'QUEUE_SHUFFLE', 'QUEUE_REPEAT_ALL', 'QUEUE_REPEAT_ONE', 'QUEUE_REPEAT'].forEach(name => {
                     if (commands[name] !== undefined) {
                         supported |= commands[name];
                     }

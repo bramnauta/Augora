@@ -2,6 +2,7 @@
 
 ## 0.3.9
 
+- Moving a stream in the Google Home app (Cast stream transfer) now works: Augora moves the whole queue to the other device instead of only the current track.
 - The Cast receiver now uses the standard Cast controls for previous, next, shuffle and repeat, so they work on a Nest Hub by touch and on a TV with its remote. Only the move button is Augora's own.
 
 ## 0.3.8

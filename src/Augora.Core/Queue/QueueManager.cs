@@ -371,7 +371,21 @@ public sealed class QueueManager
             throw new AugoraException(ErrorCodes.PlaybackFailed, $"Nothing from the queue is playing on '{source.Name}'.", 409);
         }
 
-        await source.StopAsync(cancellationToken);
+        return await MoveStreamAsync(source, target, point, sourceIsGone: false, cancellationToken);
+    }
+
+    /// <summary>Stops the source (unless it already is gone), empties its queue and continues <paramref name="point"/> on the target.</summary>
+    private async Task<QueueDto> MoveStreamAsync(IPlayer source, IPlayer target, TransferPoint point, bool sourceIsGone, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await source.StopAsync(cancellationToken);
+        }
+        catch (Exception ex) when (sourceIsGone && ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "{Source} could not be stopped; it was already gone", source.Name);
+        }
+
         await WithQueueAsync(source.Id, (queue, _) =>
         {
             queue.Clear();
@@ -388,6 +402,52 @@ public sealed class QueueManager
             await RestoreAsync(() => StartTransferAsync(source, point, null, CancellationToken.None), source, "playback");
             throw;
         }
+    }
+
+    private readonly ConcurrentDictionary<string, Handoff> _handoffs = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly TimeSpan HandoffValidFor = TimeSpan.FromMinutes(2);
+
+    private sealed record Handoff(TransferPoint Point, DateTimeOffset At);
+
+    /// <summary>
+    /// The device is about to be moved by Google Home (Cast stream transfer): keeps what plays now, because the receiver
+    /// shuts down before the target says it takes over.
+    /// </summary>
+    public async Task PrepareHandoffAsync(string sourceId, CancellationToken cancellationToken)
+    {
+        var source = _players.GetAvailable(sourceId);
+        TransferPoint? point = null;
+        await WithQueueAsync(source.Id, (queue, _) =>
+        {
+            point = TransferPointOf(source, queue);
+            return Task.FromResult(queue.ToDto());
+        }, persist: false, cancellationToken);
+        if (point is null)
+        {
+            return;
+        }
+
+        _handoffs[source.Id] = new Handoff(point, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>The target of a Google Home move is up: continues what <see cref="PrepareHandoffAsync"/> kept. Returns whether there was something to move.</summary>
+    public async Task<bool> CompleteHandoffAsync(string targetId, CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var pending = _handoffs
+            .Where(h => now - h.Value.At <= HandoffValidFor && !h.Key.Equals(targetId, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(h => h.Value.At)
+            .FirstOrDefault();
+        if (pending.Key is null || !_handoffs.TryRemove(pending.Key, out var handoff))
+        {
+            return false;
+        }
+
+        var target = _players.GetAvailable(targetId);
+        var source = _players.GetAvailable(pending.Key);
+        await MoveStreamAsync(source, target, handoff.Point, sourceIsGone: true, cancellationToken);
+        return true;
     }
 
     private Task<QueueDto> StartTransferAsync(IPlayer player, TransferPoint point, string? takeoverPlayerId, CancellationToken cancellationToken) =>
@@ -719,6 +779,12 @@ public sealed class QueueManager
 
     private async void OnPlaybackEnded(object? sender, (IPlayer Player, PlaybackEndReason Reason) e)
     {
+        if (_handoffs.ContainsKey(e.Player.Id))
+        {
+            // Google Home is moving this stream away: the target continues it.
+            return;
+        }
+
         if (_announcing.ContainsKey(e.Player.Id))
         {
             // The announcement ended, or the music it interrupted did: AnnounceAsync decides what continues.

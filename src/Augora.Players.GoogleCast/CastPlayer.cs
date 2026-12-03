@@ -316,14 +316,11 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
 
     private void OnReceiverStatus(ChromecastStatus? status)
     {
-        if (status is null)
-        {
-            return;
-        }
-
         lock (_stateLock)
         {
-            _receiverStatus = status;
+            // No status (an idle device after a stop from Google Home) keeps what is known; the status is still published,
+            // because being connected is what makes the player available.
+            _receiverStatus = status ?? _receiverStatus;
         }
 
         UpdateStatus();
@@ -470,13 +467,15 @@ internal sealed class CastPlayer : IPlayer, IContinuousStreamPlayer, IReceiverPl
 
     private PlayerStatus BuildStatus()
     {
-        if (_client is null || _receiverStatus is null)
+        // Connected is available, also when the device reports no receiver status: a device that was stopped from
+        // Google Home has no app and may say nothing at all, and that is an idle device, not an unavailable one.
+        if (_client is null)
         {
             return PlayerStatus.Unavailable;
         }
 
-        var volume = _receiverStatus.Volume;
-        var app = _receiverStatus.Application;
+        var volume = _receiverStatus?.Volume;
+        var app = _receiverStatus?.Application;
         var isOurs = app?.AppId == _receiverAppId
             && _current is not null
             && (_mediaStatus?.Media is null || _mediaStatus.Media.ContentUrl == _current.StreamUrl.ToString() || _mediaStatus.Media.ContentId == _current.StreamUrl.ToString());

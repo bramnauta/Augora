@@ -48,8 +48,21 @@ public sealed record CreateUserRequest(string UserName, string Password, string?
 public sealed record UpdateUserRequest(string? DisplayName = null, bool? IsAdmin = null, string? NewPassword = null);
 
 /// <summary>A long-lived API token, as used by Home Assistant. The secret is only shown once, at creation.</summary>
-public sealed record ApiTokenDto(Guid Id, string Name, string Prefix, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt);
+/// <param name="CanActOnBehalf">
+/// The token may act as another user by sending <see cref="ApiTokenHeaders.OnBehalfOf"/>; only an administrator makes such a token,
+/// and it only works while its owner is still an administrator.
+/// </param>
+public sealed record ApiTokenDto(Guid Id, string Name, string Prefix, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt, bool CanActOnBehalf = false);
 
-public sealed record CreateApiTokenRequest(string Name);
+public sealed record CreateApiTokenRequest(string Name, bool CanActOnBehalf = false);
+
+public static class ApiTokenHeaders
+{
+    /// <summary>
+    /// The user name (percent-encoded UTF-8) to act as, for a token that may act on behalf of others: Home Assistant, which plays for
+    /// whoever asked it, so that Augora picks that person's Spotify account and podcasts.
+    /// </summary>
+    public const string OnBehalfOf = "X-Augora-On-Behalf-Of";
+}
 
 public sealed record CreatedApiTokenDto(ApiTokenDto Token, string Secret);

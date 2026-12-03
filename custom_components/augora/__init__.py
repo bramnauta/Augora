@@ -14,6 +14,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
 from .api import AugoraAuthError, AugoraClient, AugoraError, AugoraEvents
+from .artwork import AugoraArtworkView
 from .const import (
     CONF_TOKEN,
     CONF_URL,
@@ -85,6 +86,7 @@ class AugoraHub:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """The search and browse services, which belong to the integration rather than to one server."""
     async_register_services(hass)
+    hass.http.register_view(AugoraArtworkView(hass))
     return True
 
 

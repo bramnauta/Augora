@@ -24,6 +24,33 @@ announce:
       selector:
         boolean:
 
+play:
+  target:
+    entity:
+      integration: augora
+      domain: media_player
+  fields:
+    media_id:
+      required: true
+      example: "spotify:track:4uLU6hMCjMI75M1A2tKUQC"
+      selector:
+        text:
+    enqueue:
+      required: false
+      default: replace
+      selector:
+        select:
+          options: [replace, play, next, add]
+    autoplay:
+      required: false
+      selector:
+        boolean:
+    as_user:
+      required: false
+      example: "bram"
+      selector:
+        text:
+
 transfer:
   target:
     entity:
@@ -45,6 +72,11 @@ search:
       example: "Bohemian Rhapsody"
       selector:
         text:
+    as_user:
+      required: false
+      example: "bram"
+      selector:
+        text:
     config_entry_id:
       required: false
       selector:
@@ -56,6 +88,11 @@ browse:
     uri:
       required: false
       example: "tunein:folder:favorites"
+      selector:
+        text:
+    as_user:
+      required: false
+      example: "bram"
       selector:
         text:
     config_entry_id:

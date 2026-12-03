@@ -60,6 +60,28 @@
         }
       }
     },
+    "play": {
+      "name": "Afspelen",
+      "description": "Speelt een Augora-uri af, zoals play_media, eventueel als een andere Augora-gebruiker zodat diens Spotify-account wordt gebruikt.",
+      "fields": {
+        "media_id": {
+          "name": "Media",
+          "description": "De Augora-uri, zoals spotify:track:... of tunein:radio:s24939."
+        },
+        "enqueue": {
+          "name": "Wachtrij",
+          "description": "Vervang wat speelt, speel nu, speel hierna of voeg achteraan toe."
+        },
+        "autoplay": {
+          "name": "Autoplay",
+          "description": "Na de wachtrij doorspelen met vergelijkbare nummers (nummerradio)."
+        },
+        "as_user": {
+          "name": "Als gebruiker",
+          "description": "De Augora-gebruikersnaam om als te handelen (eigen Spotify-account en podcasts). Vraagt een token dat namens andere gebruikers mag handelen."
+        }
+      }
+    },
     "transfer": {
       "name": "Verplaatsen",
       "description": "Verplaatst wat er speelt (wachtrij, positie, willekeurig en herhalen) naar een andere speaker of groep. De speler waarvan je verplaatst stopt.",
@@ -81,6 +103,10 @@
         "config_entry_id": {
           "name": "Server",
           "description": "De Augora-server; alleen nodig als er meer dan één is."
+        },
+        "as_user": {
+          "name": "Als gebruiker",
+          "description": "De Augora-gebruikersnaam om als te handelen (eigen Spotify-account en podcasts). Vraagt een token dat namens andere gebruikers mag handelen."
         }
       }
     },
@@ -95,6 +121,10 @@
         "config_entry_id": {
           "name": "Server",
           "description": "De Augora-server; alleen nodig als er meer dan één is."
+        },
+        "as_user": {
+          "name": "Als gebruiker",
+          "description": "De Augora-gebruikersnaam om als te handelen (eigen Spotify-account en podcasts). Vraagt een token dat namens andere gebruikers mag handelen."
         }
       }
     }
@@ -108,6 +138,12 @@
     },
     "which_server": {
       "message": "Er is meer dan één Augora-server: geef config_entry_id op."
+    },
+    "on_behalf_unknown_user": {
+      "message": "Er is geen Augora-gebruiker met de naam {user}."
+    },
+    "on_behalf_not_allowed": {
+      "message": "Het Augora-token van deze integratie mag niet namens anderen handelen: maak er een aan met “Mag namens andere gebruikers handelen”."
     }
   }
 }

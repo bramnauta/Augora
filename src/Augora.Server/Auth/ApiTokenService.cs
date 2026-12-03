@@ -24,7 +24,7 @@ public sealed class ApiTokenService(AugoraDbContext db, TimeProvider timeProvide
             .Select(ToDto)
             .ToList();
 
-    public async Task<CreatedApiTokenDto> CreateAsync(string userId, string name, CancellationToken cancellationToken)
+    public async Task<CreatedApiTokenDto> CreateAsync(string userId, string name, bool canActOnBehalf, CancellationToken cancellationToken)
     {
         var secret = SecretPrefix + Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var token = new ApiToken
@@ -34,6 +34,7 @@ public sealed class ApiTokenService(AugoraDbContext db, TimeProvider timeProvide
             Name = name.Trim(),
             Prefix = secret[..PrefixLength],
             SecretHash = Hash(secret),
+            CanActOnBehalf = canActOnBehalf,
             CreatedAt = timeProvider.GetUtcNow(),
         };
         db.ApiTokens.Add(token);
@@ -44,8 +45,8 @@ public sealed class ApiTokenService(AugoraDbContext db, TimeProvider timeProvide
     public async Task<bool> RevokeAsync(string userId, Guid id, CancellationToken cancellationToken) =>
         await db.ApiTokens.Where(t => t.Id == id && t.UserId == userId).ExecuteDeleteAsync(cancellationToken) > 0;
 
-    /// <summary>Returns the owner of a valid token, or <c>null</c>.</summary>
-    public async Task<AppUser?> ValidateAsync(string secret, CancellationToken cancellationToken)
+    /// <summary>Returns a valid token with its owner, or <c>null</c>.</summary>
+    public async Task<ApiToken?> ValidateAsync(string secret, CancellationToken cancellationToken)
     {
         if (!LooksLikeApiToken(secret))
         {
@@ -66,7 +67,7 @@ public sealed class ApiTokenService(AugoraDbContext db, TimeProvider timeProvide
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        return token.User;
+        return token;
     }
 
     internal static string Hash(string secret) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
@@ -74,5 +75,5 @@ public sealed class ApiTokenService(AugoraDbContext db, TimeProvider timeProvide
     private static string Base64UrlEncode(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    private static ApiTokenDto ToDto(ApiToken token) => new(token.Id, token.Name, token.Prefix, token.CreatedAt, token.LastUsedAt);
+    private static ApiTokenDto ToDto(ApiToken token) => new(token.Id, token.Name, token.Prefix, token.CreatedAt, token.LastUsedAt, token.CanActOnBehalf);
 }

@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 import json
 import logging
 from typing import Any
+import re
 from urllib.parse import quote
 
 import aiohttp
@@ -25,6 +26,12 @@ RECONNECT_DELAY = 10
 REQUEST_TIMEOUT = 30
 # The server answers when the announcement has ended and gives up on it after three minutes.
 ANNOUNCE_TIMEOUT = 200
+# A request with this header acts as that user (percent-encoded), for a token that may act on behalf of others.
+ON_BEHALF_HEADER = "X-Augora-On-Behalf-Of"
+# Artwork of local music on the server: /api/artwork/local/<token>.
+ARTWORK_PREFIX = "/api/artwork/local/"
+ARTWORK_TOKEN = re.compile(r"^[A-Za-z0-9_~=.-]{1,512}$")
+MAX_ARTWORK_BYTES = 5 * 1024 * 1024
 
 
 class AugoraError(Exception):
@@ -65,19 +72,38 @@ class AugoraClient:
     async def get_queue(self, player_id: str) -> dict[str, Any]:
         return await self._request("GET", f"/api/players/{quote(player_id, safe='')}/queue")
 
-    async def browse(self, uri: str | None) -> dict[str, Any]:
+    async def browse(self, uri: str | None, as_user: str | None = None) -> dict[str, Any]:
         path = "/api/browse" if not uri else f"/api/browse?uri={quote(uri, safe='')}"
-        return await self._request("GET", path)
+        return await self._request("GET", path, as_user=as_user)
 
-    async def search(self, query: str) -> dict[str, Any]:
+    async def search(self, query: str, as_user: str | None = None) -> dict[str, Any]:
         """Every source at once, best match first: {query, items, errors}."""
-        return await self._request("GET", f"/api/search?q={quote(query, safe='')}")
+        return await self._request("GET", f"/api/search?q={quote(query, safe='')}", as_user=as_user)
 
-    async def play(self, player_id: str, uri: str, option: str = "Replace", autoplay: bool | None = None) -> dict[str, Any]:
+    async def play(
+        self, player_id: str, uri: str, option: str = "Replace", autoplay: bool | None = None, as_user: str | None = None
+    ) -> dict[str, Any]:
+        """Starts uri; as_user starts it as that user, so Augora picks their Spotify account."""
         body: dict[str, Any] = {"uri": uri, "option": option}
         if autoplay is not None:
             body["autoplay"] = autoplay
-        return await self._request("POST", f"/api/players/{quote(player_id, safe='')}/play", body)
+        return await self._request("POST", f"/api/players/{quote(player_id, safe='')}/play", body, as_user=as_user)
+
+    async def get_artwork(self, token: str) -> tuple[bytes, str] | None:
+        """The artwork of local music by its token (the last part of /api/artwork/local/...); None when there is none."""
+        if not ARTWORK_TOKEN.match(token) or token in (".", ".."):
+            return None
+        try:
+            async with self._session.get(
+                f"{self.base_url}{ARTWORK_PREFIX}{token}", headers=self.headers, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
+            ) as response:
+                content_type = response.headers.get("Content-Type", "").split(";")[0].strip()
+                if response.status != 200 or not content_type.startswith("image/"):
+                    return None
+                data = await response.content.read(MAX_ARTWORK_BYTES + 1)
+                return None if len(data) > MAX_ARTWORK_BYTES else (data, content_type)
+        except aiohttp.ClientError:
+            return None
 
     async def set_autoplay(self, player_id: str, enabled: bool) -> None:
         """Track radio: keep playing similar tracks when the queue ends."""
@@ -118,16 +144,19 @@ class AugoraClient:
         """Off, One or All."""
         await self._request("PUT", f"/api/players/{quote(player_id, safe='')}/queue/repeat?mode={mode}")
 
-    async def _request(self, method: str, path: str, body: Any = None, timeout: int = REQUEST_TIMEOUT) -> Any:
+    async def _request(
+        self, method: str, path: str, body: Any = None, timeout: int = REQUEST_TIMEOUT, as_user: str | None = None
+    ) -> Any:
+        headers = self.headers if not as_user else {**self.headers, ON_BEHALF_HEADER: quote(as_user, safe="")}
         try:
             async with self._session.request(
-                method, f"{self.base_url}{path}", json=body, headers=self.headers, timeout=aiohttp.ClientTimeout(total=timeout)
+                method, f"{self.base_url}{path}", json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=timeout)
             ) as response:
                 if response.status == 401:
                     raise AugoraAuthError("The API token was rejected", status=401)
                 if response.status >= 400:
                     raise await _problem(response)
-                if response.status == 204 or response.content_length == 0:
+                if response.status == 204 or response.headers.get("Content-Length") == "0":
                     return None
                 return await response.json()
         except aiohttp.ClientError as err:

@@ -87,6 +87,9 @@
   <data name="TokenName" xml:space="preserve"><value>Naam (bijv. Home Assistant)</value></data>
   <data name="CreateToken" xml:space="preserve"><value>Token aanmaken</value></data>
   <data name="TokenCreated" xml:space="preserve"><value>Kopieer het token nu: het wordt maar één keer getoond.</value></data>
+  <data name="ActsOnBehalf" xml:space="preserve"><value>Namens anderen</value></data>
+  <data name="ActsOnBehalfOption" xml:space="preserve"><value>Mag namens andere gebruikers handelen</value></data>
+  <data name="ActsOnBehalfHelp" xml:space="preserve"><value>Voor Home Assistant: met de header X-Augora-On-Behalf-Of werkt een verzoek als die gebruiker (eigen Spotify-account en podcasts). Werkt alleen zolang jij beheerder bent.</value></data>
   <data name="NoTokens" xml:space="preserve"><value>Nog geen tokens</value></data>
   <data name="LastUsed" xml:space="preserve"><value>Laatst gebruikt</value></data>
   <data name="Never" xml:space="preserve"><value>Nooit</value></data>

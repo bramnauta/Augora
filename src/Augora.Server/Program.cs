@@ -87,6 +87,7 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 
 app.UseAuthentication();
+app.UseOnBehalfOf();
 app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())

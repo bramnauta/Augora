@@ -26,8 +26,8 @@ public sealed class ApiClient(HttpClient http)
 
     public Task<List<ApiTokenDto>> GetApiTokensAsync() => GetAsync<List<ApiTokenDto>>("api/tokens");
 
-    public Task<CreatedApiTokenDto> CreateApiTokenAsync(string name) =>
-        SendAsync<CreatedApiTokenDto>(HttpMethod.Post, "api/tokens", new CreateApiTokenRequest(name));
+    public Task<CreatedApiTokenDto> CreateApiTokenAsync(string name, bool canActOnBehalf = false) =>
+        SendAsync<CreatedApiTokenDto>(HttpMethod.Post, "api/tokens", new CreateApiTokenRequest(name, canActOnBehalf));
 
     public Task RevokeApiTokenAsync(Guid id) => SendAsync(HttpMethod.Delete, $"api/tokens/{id}");
 

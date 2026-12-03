@@ -15,13 +15,13 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from custom_components.augora.api import AugoraAuthError, AugoraError
+from custom_components.augora.api import AugoraAuthError, AugoraError, ON_BEHALF_HEADER
 
 PLAYER = {"id": "p1", "name": "Keuken", "provider": "cast", "available": True, "state": "Idle", "features": "Volume"}
 SEARCH = {
     "query": "queen",
     "items": [
-        {"uri": "spotify:track:1", "type": "Track", "name": "Bohemian Rhapsody", "subtitle": "Queen", "imageUrl": "/api/artwork/a.jpg",
+        {"uri": "local:track:1", "type": "Track", "name": "Bohemian Rhapsody", "subtitle": "Queen", "imageUrl": "/api/artwork/local/abc_D-1",
          "isPlayable": True, "isBrowsable": False, "provider": "spotify", "duration": "00:05:55"},
         {"uri": "spotify:artist:2", "type": "Artist", "name": "Queen", "subtitle": None, "imageUrl": "https://i.scdn.co/x",
          "isPlayable": False, "isBrowsable": True, "provider": "spotify", "duration": None},
@@ -37,7 +37,7 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 
 @pytest.fixture
-async def entry(hass: HomeAssistant):
+async def entry(hass: HomeAssistant, aioclient_mock):
     entry = MockConfigEntry(domain="augora", data={"url": "http://augora:4727", "token": "act_x"}, title="augora")
     entry.add_to_hass(hass)
     with (
@@ -55,9 +55,10 @@ async def entry(hass: HomeAssistant):
 async def test_search_gives_what_augora_gives_with_full_image_addresses(hass, entry):
     with patch("custom_components.augora.api.AugoraClient.search", AsyncMock(return_value=SEARCH)) as search:
         result = await hass.services.async_call("augora", "search", {"query": " queen "}, blocking=True, return_response=True)
-    search.assert_awaited_once_with("queen")
+    search.assert_awaited_once_with("queen", None)
     assert result["query"] == "queen"
-    assert result["items"][0]["imageUrl"] == "http://augora:4727/api/artwork/a.jpg"
+    # Artwork of local music is given as an address on Home Assistant.
+    assert result["items"][0]["imageUrl"] == f"/api/augora/{entry.entry_id}/artwork/abc_D-1"
     assert result["items"][0]["duration"] == "00:05:55"
     assert result["items"][1]["imageUrl"] == "https://i.scdn.co/x"
 
@@ -66,8 +67,8 @@ async def test_browse_without_uri_asks_for_the_sources(hass, entry):
     with patch("custom_components.augora.api.AugoraClient.browse", AsyncMock(return_value=BROWSE)) as browse:
         result = await hass.services.async_call("augora", "browse", {}, blocking=True, return_response=True)
         await hass.services.async_call("augora", "browse", {"uri": "tunein:folder:favorites"}, blocking=True, return_response=True)
-    assert browse.await_args_list[0].args == (None,)
-    assert browse.await_args_list[1].args == ("tunein:folder:favorites",)
+    assert browse.await_args_list[0].args == (None, None)
+    assert browse.await_args_list[1].args == ("tunein:folder:favorites", None)
     assert result["title"] == "Favorieten"
 
 
@@ -128,6 +129,60 @@ async def test_play_media_passes_enqueue_and_autoplay(hass, entry):
             blocking=True,
         )
     play.assert_awaited_once_with("p1", "spotify:track:1", "Replace", True)
+
+
+async def test_search_as_another_user_sends_the_header(hass, entry, aioclient_mock):
+    aioclient_mock.get("http://augora:4727/api/search?q=queen", json=SEARCH)
+    await hass.services.async_call("augora", "search", {"query": "queen", "as_user": "Tobi Nauta"}, blocking=True, return_response=True)
+    headers = aioclient_mock.mock_calls[-1][3]
+    assert headers[ON_BEHALF_HEADER] == "Tobi%20Nauta"
+    assert headers["Authorization"] == "Bearer act_x"
+
+
+async def test_play_as_another_user(hass, entry):
+    entity_id = next(iter(hass.states.async_entity_ids("media_player")))
+    with patch("custom_components.augora.api.AugoraClient.play", AsyncMock(return_value={})) as play:
+        await hass.services.async_call(
+            "augora", "play", {"entity_id": entity_id, "media_id": "spotify:album:9", "enqueue": "add", "as_user": "tobi"}, blocking=True
+        )
+    play.assert_awaited_once_with("p1", "spotify:album:9", "Add", None, "tobi")
+
+
+async def test_an_unknown_user_is_the_callers_mistake_and_asks_for_no_new_token(hass, entry):
+    unknown = AugoraError("There is no user with that name.", code="on_behalf_unknown_user", status=403)
+    with patch("custom_components.augora.api.AugoraClient.search", AsyncMock(side_effect=unknown)):
+        with pytest.raises(ServiceValidationError) as raised:
+            await hass.services.async_call("augora", "search", {"query": "q", "as_user": "nobody"}, blocking=True, return_response=True)
+    assert "There is no Augora user named nobody" in str(raised.value)
+    await hass.async_block_till_done()
+    assert not any(f["context"].get("source") == "reauth" for f in hass.config_entries.flow.async_progress())
+
+
+async def test_a_token_that_may_not_act_for_others_says_so(hass, entry):
+    refused = AugoraError("This token may not act on behalf of others.", code="on_behalf_not_allowed", status=403)
+    entity_id = next(iter(hass.states.async_entity_ids("media_player")))
+    with patch("custom_components.augora.api.AugoraClient.play", AsyncMock(side_effect=refused)):
+        with pytest.raises(ServiceValidationError, match="may not act on behalf of others"):
+            await hass.services.async_call("augora", "play", {"entity_id": entity_id, "media_id": "spotify:track:1", "as_user": "tobi"}, blocking=True)
+
+
+async def test_artwork_through_home_assistant(hass, entry, hass_client, aioclient_mock):
+    aioclient_mock.get("http://augora:4727/api/artwork/local/abc_D-1", content=b"jpeg-bytes", headers={"Content-Type": "image/jpeg"})
+    client = await hass_client()
+
+    response = await client.get(f"/api/augora/{entry.entry_id}/artwork/abc_D-1")
+    assert response.status == 200
+    assert response.headers["Content-Type"] == "image/jpeg"
+    assert await response.read() == b"jpeg-bytes"
+
+    # Only artwork of a loaded Augora server, and only a plain token.
+    assert (await client.get("/api/augora/other/artwork/abc_D-1")).status == 404
+    assert (await client.get(f"/api/augora/{entry.entry_id}/artwork/a%2F..%2Fsecret")).status in (400, 404)
+
+
+async def test_artwork_needs_a_login(hass, entry, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    assert (await client.get(f"/api/augora/{entry.entry_id}/artwork/abc_D-1")).status == 401
 
 
 async def test_unload(hass, entry):

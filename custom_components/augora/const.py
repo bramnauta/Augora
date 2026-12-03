@@ -20,6 +20,15 @@ SERVICE_BROWSE = "browse"
 ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 ATTR_QUERY = "query"
 ATTR_URI = "uri"
+ATTR_AS_USER = "as_user"
+ATTR_ENQUEUE = "enqueue"
+SERVICE_PLAY = "play"
+
+ERROR_ON_BEHALF_NOT_ALLOWED = "on_behalf_not_allowed"
+ERROR_ON_BEHALF_UNKNOWN_USER = "on_behalf_unknown_user"
+
+# Artwork of local music, through Home Assistant: /api/augora/<entry id>/artwork/<token>.
+ARTWORK_VIEW_PATH = "/api/augora/{entry_id}/artwork/{token}"
 ATTR_TARGET_PLAYER = "target_player"
 ATTR_MEDIA_ID = "media_id"
 ATTR_VOLUME_LEVEL = "volume_level"

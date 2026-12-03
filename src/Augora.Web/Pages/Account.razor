@@ -36,7 +36,13 @@
                     <RadzenStack @key="token.Id" Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.75rem">
                         <RadzenIcon Icon="key" />
                         <RadzenStack Gap="0" Style="flex: 1;">
-                            <RadzenText TextStyle="TextStyle.Body1" class="rz-m-0">@token.Name <code>@token.Prefix…</code></RadzenText>
+                            <RadzenText TextStyle="TextStyle.Body1" class="rz-m-0">
+                                @token.Name <code>@token.Prefix…</code>
+                                @if (token.CanActOnBehalf)
+                                {
+                                    <RadzenBadge BadgeStyle="BadgeStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" Text="@L["ActsOnBehalf"]" title="@L["ActsOnBehalfHelp"]" />
+                                }
+                            </RadzenText>
                             <RadzenText TextStyle="TextStyle.Caption" class="rz-m-0">
                                 @L["Created"]: @token.CreatedAt.ToLocalTime().ToString("g") · @L["LastUsed"]: @(token.LastUsedAt?.ToLocalTime().ToString("g") ?? L["Never"])
                             </RadzenText>
@@ -54,6 +60,14 @@
                 </RadzenFormField>
                 <RadzenButton ButtonType="ButtonType.Submit" Icon="add" Text="@L["CreateToken"]" Disabled="@string.IsNullOrWhiteSpace(_tokenName)" />
             </RadzenStack>
+            @if (_isAdmin)
+            {
+                <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" class="rz-mt-2">
+                    <RadzenCheckBox @bind-Value="_canActOnBehalf" Name="canActOnBehalf" />
+                    <RadzenLabel Text="@L["ActsOnBehalfOption"]" Component="canActOnBehalf" />
+                </RadzenStack>
+                <RadzenText TextStyle="TextStyle.Caption">@L["ActsOnBehalfHelp"]</RadzenText>
+            }
         </form>
     </RadzenCard>
 
@@ -74,21 +88,31 @@
 </RadzenStack>
 
 @code {
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthState { get; set; }
+
     private List<ApiTokenDto> _tokens = [];
+    private bool _isAdmin;
+    private bool _canActOnBehalf;
     private CreatedApiTokenDto? _created;
     private string _tokenName = "";
     private string _currentPassword = "";
     private string _newPassword = "";
 
-    protected override async Task OnInitializedAsync() => _tokens = await Api.GetApiTokensAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        _isAdmin = AuthState is not null && (await AuthState).User.IsInRole(Roles.Admin);
+        _tokens = await Api.GetApiTokensAsync();
+    }
 
     private async Task CreateAsync()
     {
         await RunAsync(async () =>
         {
-            _created = await Api.CreateApiTokenAsync(_tokenName);
+            _created = await Api.CreateApiTokenAsync(_tokenName, _isAdmin && _canActOnBehalf);
             _tokens = [_created.Token, .. _tokens];
             _tokenName = "";
+            _canActOnBehalf = false;
         });
     }
 

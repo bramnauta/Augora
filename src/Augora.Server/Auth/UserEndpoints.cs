@@ -114,7 +114,7 @@ internal static class UserEndpoints
         tokens.MapGet("/", (ClaimsPrincipal principal, UserManager<AppUser> manager, ApiTokenService service, CancellationToken ct) =>
             service.GetForUserAsync(manager.GetUserId(principal)!, ct));
 
-        tokens.MapPost("/", async Task<Results<Ok<CreatedApiTokenDto>, ValidationProblem>> (
+        tokens.MapPost("/", async Task<Results<Ok<CreatedApiTokenDto>, ValidationProblem, ProblemHttpResult>> (
             CreateApiTokenRequest request, ClaimsPrincipal principal, UserManager<AppUser> manager, ApiTokenService service, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name))
@@ -122,7 +122,12 @@ internal static class UserEndpoints
                 return TypedResults.ValidationProblem(new Dictionary<string, string[]> { [nameof(request.Name)] = ["Name is required."] });
             }
 
-            return TypedResults.Ok(await service.CreateAsync(manager.GetUserId(principal)!, request.Name, ct));
+            if (request.CanActOnBehalf && !principal.IsInRole(Roles.Admin))
+            {
+                return AuthEndpoints.Problem(ErrorCodes.Forbidden, "Only an administrator can make a token that acts on behalf of others.", StatusCodes.Status403Forbidden);
+            }
+
+            return TypedResults.Ok(await service.CreateAsync(manager.GetUserId(principal)!, request.Name, request.CanActOnBehalf, ct));
         });
 
         tokens.MapDelete("/{id:guid}", async Task<Results<NoContent, NotFound>> (

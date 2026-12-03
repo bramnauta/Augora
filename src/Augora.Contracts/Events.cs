@@ -51,5 +51,11 @@ public static class ErrorCodes
     /// <summary>The account must first be approved for playback; the <c>pairing</c> extension holds a <see cref="SpotifyPairingDto"/>.</summary>
     public const string SpotifyPairingRequired = "spotify_pairing_required";
     public const string Forbidden = "forbidden";
+
+    /// <summary>The token may not act on behalf of others, or its owner is no longer an administrator.</summary>
+    public const string OnBehalfNotAllowed = "on_behalf_not_allowed";
+
+    /// <summary>There is no user with the name that a request acts on behalf of.</summary>
+    public const string OnBehalfUnknownUser = "on_behalf_unknown_user";
     public const string InvalidGroup = "invalid_group";
 }

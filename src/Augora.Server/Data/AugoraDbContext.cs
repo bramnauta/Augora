@@ -213,6 +213,9 @@ public sealed class ApiToken
 
     public required string SecretHash { get; set; }
 
+    /// <summary>The token may act as another user (see <c>ApiTokenHeaders.OnBehalfOf</c>) while its owner is an administrator.</summary>
+    public bool CanActOnBehalf { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     public DateTimeOffset? LastUsedAt { get; set; }

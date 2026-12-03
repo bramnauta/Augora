@@ -135,6 +135,91 @@ public sealed class AuthTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, (await homeAssistant.GetAsync("/api/players", Ct)).StatusCode);
     }
 
+    private static async Task<string> CreateTokenAsync(HttpClient owner, bool canActOnBehalf)
+    {
+        var response = await owner.PostAsJsonAsync("/api/tokens", new CreateApiTokenRequest("Home Assistant", canActOnBehalf), Ct);
+        response.EnsureSuccessStatusCode();
+        var created = await response.Content.ReadFromJsonAsync<CreatedApiTokenDto>(Ct);
+        Assert.Equal(canActOnBehalf, created!.Token.CanActOnBehalf);
+        return created.Secret;
+    }
+
+    private HttpClient TokenClient(string secret, string? onBehalfOf)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+        if (onBehalfOf is not null)
+        {
+            client.DefaultRequestHeaders.Add(ApiTokenHeaders.OnBehalfOf, Uri.EscapeDataString(onBehalfOf));
+        }
+
+        return client;
+    }
+
+    [Fact]
+    public async Task A_token_that_may_act_on_behalf_of_others_acts_as_the_named_user()
+    {
+        var admin = await SetupAdminAsync();
+        (await admin.PostAsJsonAsync("/api/users", new CreateUserRequest("tobi", "tobis password", "Tobi", IsAdmin: false), Ct)).EnsureSuccessStatusCode();
+        var secret = await CreateTokenAsync(admin, canActOnBehalf: true);
+
+        var asTobi = await TokenClient(secret, "tobi").GetFromJsonAsync<AuthStatusDto>("/api/auth/status", Ct);
+        Assert.Equal("tobi", asTobi!.User!.UserName);
+        Assert.False(asTobi.User.IsAdmin);
+
+        // Acting as a non-administrator, administrator endpoints are closed.
+        Assert.Equal(HttpStatusCode.Forbidden, (await TokenClient(secret, "tobi").GetAsync("/api/users", Ct)).StatusCode);
+
+        // Without the header it is the owner of the token.
+        var asOwner = await TokenClient(secret, null).GetFromJsonAsync<AuthStatusDto>("/api/auth/status", Ct);
+        Assert.Equal("admin", asOwner!.User!.UserName);
+    }
+
+    [Fact]
+    public async Task An_ordinary_token_or_an_unknown_user_is_refused_without_asking_for_a_new_token()
+    {
+        var admin = await SetupAdminAsync();
+        var ordinary = await CreateTokenAsync(admin, canActOnBehalf: false);
+        var onBehalf = await CreateTokenAsync(admin, canActOnBehalf: true);
+
+        var refused = await TokenClient(ordinary, "admin").GetAsync("/api/players", Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Contains(ErrorCodes.OnBehalfNotAllowed, await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
+        var unknown = await TokenClient(onBehalf, "nobody").GetAsync("/api/players", Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, unknown.StatusCode);
+        Assert.Contains(ErrorCodes.OnBehalfUnknownUser, await unknown.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
+        // Without a valid token the header changes nothing: still 401.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await TokenClient("act_wrong", "admin").GetAsync("/api/players", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_an_administrator_makes_such_a_token_and_it_stops_when_they_are_no_longer_one()
+    {
+        var admin = await SetupAdminAsync();
+        (await admin.PostAsJsonAsync("/api/users", new CreateUserRequest("bob", "bobs password", "Bob", IsAdmin: true), Ct)).EnsureSuccessStatusCode();
+        var bob = _factory.CreateCookieClient();
+        (await bob.PostAsJsonAsync("/api/auth/login", new LoginRequest("bob", "bobs password"), Ct)).EnsureSuccessStatusCode();
+        var secret = await CreateTokenAsync(bob, canActOnBehalf: true);
+        Assert.Equal(HttpStatusCode.OK, (await TokenClient(secret, "admin").GetAsync("/api/players", Ct)).StatusCode);
+
+        var users = await admin.GetFromJsonAsync<List<UserDto>>("/api/users", Ct);
+        var bobId = users!.Single(u => u.UserName == "bob").Id;
+        (await admin.PutAsJsonAsync($"/api/users/{bobId}", new UpdateUserRequest(IsAdmin: false), Ct)).EnsureSuccessStatusCode();
+
+        var refused = await TokenClient(secret, "admin").GetAsync("/api/players", Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Contains(ErrorCodes.OnBehalfNotAllowed, await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await TokenClient(secret, null).GetAsync("/api/players", Ct)).StatusCode);
+
+        // Bob, no longer an administrator, cannot make another one.
+        var bobAgain = _factory.CreateCookieClient();
+        (await bobAgain.PostAsJsonAsync("/api/auth/login", new LoginRequest("bob", "bobs password"), Ct)).EnsureSuccessStatusCode();
+        var forbidden = await bobAgain.PostAsJsonAsync("/api/tokens", new CreateApiTokenRequest("Home Assistant", CanActOnBehalf: true), Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+    }
+
     [Fact]
     public async Task Only_admins_manage_users_and_the_last_admin_stays()
     {

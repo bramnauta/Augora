@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.15
+
+- API tokens can act on behalf of other users: an admin creates one with "May act on behalf of other users" (Account), and a request with the header `X-Augora-On-Behalf-Of` then works as that user (their Spotify account, podcasts and favourites).
+- Home Assistant integration: `augora.search` and `augora.browse` take an optional `as_user`, and the new entity action `augora.play` starts something as a user (with `enqueue`, `autoplay` and `as_user`). A program with several users needs only the token in Home Assistant.
+- The artwork of local music is served by Home Assistant (`/api/augora/<entry>/artwork/<token>`), and the actions give that address, so a client needs nothing but Home Assistant.
+
 ## 0.3.14
 
 - Home Assistant integration: the actions `augora.search` and `augora.browse` return what Augora's search and browse give, as the user of the integration's token, so other programs can search without a token of their own.

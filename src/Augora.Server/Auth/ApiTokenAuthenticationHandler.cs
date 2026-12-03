@@ -16,6 +16,9 @@ internal sealed class ApiTokenAuthenticationHandler(
 {
     public const string SchemeName = "ApiToken";
 
+    /// <summary>Claim on the principal of a token that may act on behalf of others.</summary>
+    public const string OnBehalfClaim = "augora:on_behalf";
+
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         var secret = AuthSetup.GetBearerToken(Context);
@@ -24,13 +27,18 @@ internal sealed class ApiTokenAuthenticationHandler(
             return AuthenticateResult.NoResult();
         }
 
-        var user = await tokens.ValidateAsync(secret!, Context.RequestAborted);
-        if (user is null)
+        var token = await tokens.ValidateAsync(secret!, Context.RequestAborted);
+        if (token?.User is not { } user)
         {
             return AuthenticateResult.Fail("Invalid API token.");
         }
 
         var principal = await signInManager.CreateUserPrincipalAsync(user);
+        if (token.CanActOnBehalf)
+        {
+            ((System.Security.Claims.ClaimsIdentity)principal.Identity!).AddClaim(new System.Security.Claims.Claim(OnBehalfClaim, token.Name));
+        }
+
         return AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName));
     }
 }

@@ -87,6 +87,9 @@
   <data name="TokenName" xml:space="preserve"><value>Name (e.g. Home Assistant)</value></data>
   <data name="CreateToken" xml:space="preserve"><value>Create token</value></data>
   <data name="TokenCreated" xml:space="preserve"><value>Copy the token now: it is only shown once.</value></data>
+  <data name="ActsOnBehalf" xml:space="preserve"><value>On behalf of others</value></data>
+  <data name="ActsOnBehalfOption" xml:space="preserve"><value>May act on behalf of other users</value></data>
+  <data name="ActsOnBehalfHelp" xml:space="preserve"><value>For Home Assistant: with the header X-Augora-On-Behalf-Of a request acts as that user (their own Spotify account and podcasts). Only works while you are an administrator.</value></data>
   <data name="NoTokens" xml:space="preserve"><value>No tokens yet</value></data>
   <data name="LastUsed" xml:space="preserve"><value>Last used</value></data>
   <data name="Never" xml:space="preserve"><value>Never</value></data>

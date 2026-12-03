@@ -32,16 +32,19 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import AugoraConfigEntry, AugoraHub
+from .errors import raise_error
 from .api import AugoraAuthError, AugoraError
 from .const import (
+    ATTR_AS_USER,
     ATTR_AUTOPLAY,
+    ATTR_ENQUEUE,
     ATTR_MEDIA_ID,
     ATTR_RESUME,
     ATTR_TARGET_PLAYER,
     ATTR_VOLUME_LEVEL,
     DOMAIN,
-    ERROR_NO_FREE_SPOTIFY_ACCOUNT,
     SERVICE_ANNOUNCE,
+    SERVICE_PLAY,
     SERVICE_TRANSFER,
     SIGNAL_NEW_PLAYER,
     SIGNAL_PLAYER_UPDATED,
@@ -101,6 +104,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: AugoraConfigEntry, async
             vol.Optional(ATTR_RESUME, default=True): cv.boolean,
         },
         "async_announce",
+    )
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        SERVICE_PLAY,
+        {
+            vol.Required(ATTR_MEDIA_ID): cv.string,
+            vol.Optional(ATTR_ENQUEUE, default=MediaPlayerEnqueue.REPLACE): vol.Coerce(MediaPlayerEnqueue),
+            vol.Optional(ATTR_AUTOPLAY): cv.boolean,
+            vol.Optional(ATTR_AS_USER): vol.All(cv.string, vol.Length(min=1, max=256)),
+        },
+        "async_play",
     )
     entity_platform.async_get_current_platform().async_register_entity_service(
         SERVICE_TRANSFER,
@@ -284,6 +297,15 @@ class AugoraMediaPlayer(MediaPlayerEntity):
         autoplay = (kwargs.get("extra") or {}).get(ATTR_AUTOPLAY)
         await self._call(self._hub.client.play(self._player_id, media_id, option, None if autoplay is None else bool(autoplay)))
 
+    async def async_play(
+        self, media_id: str, enqueue: MediaPlayerEnqueue = MediaPlayerEnqueue.REPLACE, autoplay: bool | None = None, as_user: str | None = None
+    ) -> None:
+        """Entity service augora.play: play_media with as_user, which starts it as that Augora user (their Spotify account)."""
+        try:
+            await self._hub.client.play(self._player_id, media_id, ENQUEUE[enqueue], autoplay, as_user)
+        except AugoraError as err:
+            raise_error(self._hub, err, as_user)
+
     async def async_announce(self, media_id: str, volume_level: float | None = None, resume: bool = True) -> None:
         """Entity service augora.announce: plays media_id (url or media source, e.g. TTS) and returns when it has ended."""
         content_type = None
@@ -354,14 +376,8 @@ class AugoraMediaPlayer(MediaPlayerEntity):
     async def _call(self, request: Any) -> None:
         try:
             await request
-        except AugoraAuthError as err:
-            self._hub.entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(str(err)) from err
         except AugoraError as err:
-            if err.code == ERROR_NO_FREE_SPOTIFY_ACCOUNT:
-                holders = ", ".join(f"{h.get('accountName')} → {h.get('playerName')}" for h in err.details.get("holders", []))
-                raise HomeAssistantError(f"All Spotify accounts are in use ({holders})") from err
-            raise HomeAssistantError(str(err)) from err
+            raise_error(self._hub, err)
 
 
 def _seconds(value: str | None) -> int | None:

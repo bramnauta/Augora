@@ -192,23 +192,45 @@ mee via `extra: {volume_level: 0.6}` bij `media_player.play_media`. REST: `POST 
 Updates komen realtime binnen via de SignalR-hub. Zijn alle Spotify-accounts bezet, dan geeft de actie
 een fout met wie ze gebruiken.
 
-Zoeken en bladeren kan ook, als de gebruiker van het API-token: een ander programma (een script, een
-NetDaemon-app) hoeft dan geen eigen token te hebben. `media_player.search_media` zoekt in alle bronnen
-(filter met `media_filter_classes`), en twee acties met antwoord geven precies wat de REST-API geeft
-(`items` met `uri`, `type`, `name`, `subtitle`, `imageUrl` als volledig adres, `isPlayable`,
-`isBrowsable`, `provider` en `duration`):
+Zoeken, bladeren en starten kan ook, als de gebruiker van het API-token: een ander programma (een script,
+een NetDaemon-app) hoeft dan geen eigen token en geen verbinding met Augora te hebben. `media_player.search_media`
+zoekt in alle bronnen (filter met `media_filter_classes`), en twee acties met antwoord geven precies wat de
+REST-API geeft (`items` met `uri`, `type`, `name`, `subtitle`, `imageUrl`, `isPlayable`, `isBrowsable`,
+`provider` en `duration`):
 
 ```yaml
 action: augora.search          # GET /api/search
 data:
   query: Bohemian Rhapsody
+  as_user: tobi                # optioneel, zie hieronder
 response_variable: results     # {query, items, errors}
 
 action: augora.browse          # GET /api/browse; zonder uri één map per bron
 data:
   uri: tunein:folder:favorites
 response_variable: folder      # {uri, title, items}
+
+action: augora.play            # POST /api/players/{id}/play
+target:
+  entity_id: media_player.keuken
+data:
+  media_id: spotify:track:4u7EnebtmKWzUH433cf5Qv
+  enqueue: replace             # replace (standaard), play, next of add
+  autoplay: true               # optioneel: daarna vergelijkbare nummers
+  as_user: tobi                # optioneel
 ```
+
+Hoezen van lokale muziek staan op Augora; in de antwoorden van de acties zijn het adressen op Home
+Assistant (`/api/augora/<entry-id>/artwork/<token>`, met een HA-login of long-lived token op te halen),
+zodat een client alleen Home Assistant nodig heeft. Andere hoezen (Spotify, TuneIn, podcasts) blijven
+openbare adressen.
+
+**Namens een andere gebruiker** (`as_user`, de gebruikersnaam in Augora): de actie werkt dan als die
+gebruiker, met diens Spotify-account, podcasts en favorieten. Dat kan alleen met een token dat een
+beheerder aanmaakte met *Mag namens andere gebruikers handelen* (onder **Account**), en alleen zolang de
+eigenaar beheerder is. Zo heeft een app met meerdere gebruikers (zoals een portal voor het huis) één
+token nodig, in Home Assistant, in plaats van één per persoon. Een onbekende gebruiker of een token zonder
+dat recht geeft een fout bij de actie, niet een vraag om een nieuw token.
 
 Met meer dan één Augora-server geef je `config_entry_id` mee. Weigert Augora het token (ingetrokken),
 dan vraagt Home Assistant bij Apparaten & services om een nieuw token.
@@ -325,3 +347,8 @@ Voor scripts en Home Assistant: maak onder **Account** een API-token aan en stuu
 ```bash
 curl -H "Authorization: Bearer act_..." http://<host>:4727/api/players
 ```
+
+Een token van een beheerder met *Mag namens andere gebruikers handelen* kan een verzoek doen als een
+andere gebruiker met de header `X-Augora-On-Behalf-Of: <gebruikersnaam>` (URL-gecodeerd). Een gewoon token,
+of een eigenaar die geen beheerder meer is, krijgt dan 403 `on_behalf_not_allowed`; een onbekende naam
+403 `on_behalf_unknown_user`.

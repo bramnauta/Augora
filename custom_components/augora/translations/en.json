@@ -60,6 +60,28 @@
         }
       }
     },
+    "play": {
+      "name": "Play",
+      "description": "Plays an Augora uri, like play_media, optionally as another Augora user so that their Spotify account is used.",
+      "fields": {
+        "media_id": {
+          "name": "Media",
+          "description": "The Augora uri, such as spotify:track:... or tunein:radio:s24939."
+        },
+        "enqueue": {
+          "name": "Enqueue",
+          "description": "Replace what plays, play now, play next, or add to the end of the queue."
+        },
+        "autoplay": {
+          "name": "Autoplay",
+          "description": "Keep playing similar tracks when the queue ends (track radio)."
+        },
+        "as_user": {
+          "name": "As user",
+          "description": "The Augora user name to act as (their Spotify account and podcasts). Needs a token that may act on behalf of other users."
+        }
+      }
+    },
     "transfer": {
       "name": "Move",
       "description": "Moves what plays (queue, position, shuffle and repeat) to another speaker or group. The player you move from stops.",
@@ -81,6 +103,10 @@
         "config_entry_id": {
           "name": "Server",
           "description": "The Augora server; only needed when there is more than one."
+        },
+        "as_user": {
+          "name": "As user",
+          "description": "The Augora user name to act as (their Spotify account and podcasts). Needs a token that may act on behalf of other users."
         }
       }
     },
@@ -95,6 +121,10 @@
         "config_entry_id": {
           "name": "Server",
           "description": "The Augora server; only needed when there is more than one."
+        },
+        "as_user": {
+          "name": "As user",
+          "description": "The Augora user name to act as (their Spotify account and podcasts). Needs a token that may act on behalf of other users."
         }
       }
     }
@@ -108,6 +138,12 @@
     },
     "which_server": {
       "message": "There is more than one Augora server: give config_entry_id."
+    },
+    "on_behalf_unknown_user": {
+      "message": "There is no Augora user named {user}."
+    },
+    "on_behalf_not_allowed": {
+      "message": "The Augora token of this integration may not act on behalf of others: create one with “May act on behalf of other users”."
     }
   }
 }

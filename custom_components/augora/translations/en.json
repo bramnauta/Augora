@@ -69,6 +69,45 @@
           "description": "The player or group that takes over."
         }
       }
+    },
+    "search": {
+      "name": "Search",
+      "description": "Searches every source of Augora at once, as the user of this integration. The response holds the items (uri, type, name, subtitle, imageUrl, isPlayable, isBrowsable, provider, duration), best match first, and the sources that could not be searched.",
+      "fields": {
+        "query": {
+          "name": "Query",
+          "description": "What to search for."
+        },
+        "config_entry_id": {
+          "name": "Server",
+          "description": "The Augora server; only needed when there is more than one."
+        }
+      }
+    },
+    "browse": {
+      "name": "Browse",
+      "description": "Lists what is in a folder, artist, album, playlist or podcast of Augora, as the user of this integration. Without a uri: one folder per source.",
+      "fields": {
+        "uri": {
+          "name": "URI",
+          "description": "The Augora uri of what to open, such as tunein:folder:favorites."
+        },
+        "config_entry_id": {
+          "name": "Server",
+          "description": "The Augora server; only needed when there is more than one."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "empty_query": {
+      "message": "Give something to search for."
+    },
+    "no_server": {
+      "message": "No Augora server is loaded."
+    },
+    "which_server": {
+      "message": "There is more than one Augora server: give config_entry_id."
     }
   }
 }

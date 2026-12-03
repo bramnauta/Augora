@@ -69,6 +69,45 @@
           "description": "De speler of groep die het overneemt."
         }
       }
+    },
+    "search": {
+      "name": "Zoeken",
+      "description": "Zoekt in alle bronnen van Augora tegelijk, als de gebruiker van deze integratie. Het antwoord bevat de items (uri, type, name, subtitle, imageUrl, isPlayable, isBrowsable, provider, duration), beste treffer eerst, en de bronnen waarin niet gezocht kon worden.",
+      "fields": {
+        "query": {
+          "name": "Zoekopdracht",
+          "description": "Waarnaar gezocht wordt."
+        },
+        "config_entry_id": {
+          "name": "Server",
+          "description": "De Augora-server; alleen nodig als er meer dan één is."
+        }
+      }
+    },
+    "browse": {
+      "name": "Bladeren",
+      "description": "Geeft wat er in een map, artiest, album, afspeellijst of podcast van Augora zit, als de gebruiker van deze integratie. Zonder uri: één map per bron.",
+      "fields": {
+        "uri": {
+          "name": "URI",
+          "description": "De Augora-uri van wat geopend wordt, zoals tunein:folder:favorites."
+        },
+        "config_entry_id": {
+          "name": "Server",
+          "description": "De Augora-server; alleen nodig als er meer dan één is."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "empty_query": {
+      "message": "Geef iets op om naar te zoeken."
+    },
+    "no_server": {
+      "message": "Er is geen Augora-server geladen."
+    },
+    "which_server": {
+      "message": "Er is meer dan één Augora-server: geef config_entry_id op."
     }
   }
 }

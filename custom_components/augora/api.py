@@ -69,6 +69,10 @@ class AugoraClient:
         path = "/api/browse" if not uri else f"/api/browse?uri={quote(uri, safe='')}"
         return await self._request("GET", path)
 
+    async def search(self, query: str) -> dict[str, Any]:
+        """Every source at once, best match first: {query, items, errors}."""
+        return await self._request("GET", f"/api/search?q={quote(query, safe='')}")
+
     async def play(self, player_id: str, uri: str, option: str = "Replace", autoplay: bool | None = None) -> dict[str, Any]:
         body: dict[str, Any] = {"uri": uri, "option": option}
         if autoplay is not None:

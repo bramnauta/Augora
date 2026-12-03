@@ -37,3 +37,29 @@ transfer:
         entity:
           integration: augora
           domain: media_player
+
+search:
+  fields:
+    query:
+      required: true
+      example: "Bohemian Rhapsody"
+      selector:
+        text:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: augora
+
+browse:
+  fields:
+    uri:
+      required: false
+      example: "tunein:folder:favorites"
+      selector:
+        text:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: augora

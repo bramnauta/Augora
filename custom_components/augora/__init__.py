@@ -8,20 +8,26 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.typing import ConfigType
 
 from .api import AugoraAuthError, AugoraClient, AugoraError, AugoraEvents
 from .const import (
     CONF_TOKEN,
     CONF_URL,
+    DOMAIN,
     EVENT_NEW_PODCAST_EPISODE,
     SIGNAL_NEW_PLAYER,
     SIGNAL_PLAYER_UPDATED,
     SIGNAL_QUEUE_UPDATED,
 )
+from .services import async_register_services
 
 PLATFORMS = [Platform.MEDIA_PLAYER, Platform.SWITCH]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type AugoraConfigEntry = ConfigEntry[AugoraHub]
 
@@ -74,6 +80,12 @@ class AugoraHub:
             async_dispatcher_send(self.hass, SIGNAL_NEW_PLAYER.format(self.entry.entry_id), player["id"])
         else:
             async_dispatcher_send(self.hass, SIGNAL_PLAYER_UPDATED.format(player["id"]))
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """The search and browse services, which belong to the integration rather than to one server."""
+    async_register_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AugoraConfigEntry) -> bool:

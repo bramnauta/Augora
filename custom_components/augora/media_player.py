@@ -18,6 +18,9 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
     MediaType,
     RepeatMode,
+    SearchError,
+    SearchMedia,
+    SearchMediaQuery,
 )
 from homeassistant.components.media_player.browse_media import async_process_play_media_url
 from homeassistant.core import HomeAssistant, callback
@@ -29,7 +32,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import AugoraConfigEntry, AugoraHub
-from .api import AugoraError
+from .api import AugoraAuthError, AugoraError
 from .const import (
     ATTR_AUTOPLAY,
     ATTR_MEDIA_ID,
@@ -70,6 +73,11 @@ ENQUEUE = {
     MediaPlayerEnqueue.PLAY: "Play",
     MediaPlayerEnqueue.REPLACE: "Replace",
 }
+
+# Which Augora kinds a search filtered on media classes keeps.
+KINDS_OF_CLASS: dict[str, set[str]] = {}
+for _kind, _class in MEDIA_CLASSES.items():
+    KINDS_OF_CLASS.setdefault(_class, set()).add(_kind)
 
 REPEAT_TO_HA = {"Off": RepeatMode.OFF, "One": RepeatMode.ONE, "All": RepeatMode.ALL}
 REPEAT_FROM_HA = {value: key for key, value in REPEAT_TO_HA.items()}
@@ -160,6 +168,7 @@ class AugoraMediaPlayer(MediaPlayerEntity):
             | MediaPlayerEntityFeature.SHUFFLE_SET
             | MediaPlayerEntityFeature.REPEAT_SET
             | MediaPlayerEntityFeature.MEDIA_ANNOUNCE
+            | MediaPlayerEntityFeature.SEARCH_MEDIA
         )
         player_features = self._player.get("features") or ""
         if "Pause" in player_features:
@@ -305,18 +314,7 @@ class AugoraMediaPlayer(MediaPlayerEntity):
         except AugoraError as err:
             raise BrowseError(str(err)) from err
 
-        children = [
-            BrowseMedia(
-                media_class=MEDIA_CLASSES.get(item["type"], MediaClass.MUSIC),
-                media_content_id=item["uri"],
-                media_content_type=MediaType.MUSIC,
-                title=item["name"] if not item.get("subtitle") else f"{item['name']} – {item['subtitle']}",
-                can_play=item.get("isPlayable", False),
-                can_expand=item.get("isBrowsable", False),
-                thumbnail=self._hub.client.absolute_url(item.get("imageUrl")),
-            )
-            for item in result.get("items", [])
-        ]
+        children = [self._media(item) for item in result.get("items", [])]
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
             media_content_id=result.get("uri") or "",
@@ -328,9 +326,37 @@ class AugoraMediaPlayer(MediaPlayerEntity):
             children_media_class=MediaClass.DIRECTORY,
         )
 
+    async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:
+        """media_player.search_media: all sources of Augora at once, best match first; media_filter_classes narrows it."""
+        try:
+            result = await self._hub.client.search(query.search_query)
+        except AugoraAuthError as err:
+            self._hub.entry.async_start_reauth(self.hass)
+            raise SearchError(str(err)) from err
+        except AugoraError as err:
+            raise SearchError(str(err)) from err
+
+        kinds = set().union(*(KINDS_OF_CLASS.get(c, set()) for c in query.media_filter_classes)) if query.media_filter_classes else None
+        items = [item for item in result.get("items", []) if kinds is None or item.get("type") in kinds]
+        return SearchMedia(result=[self._media(item) for item in items])
+
+    def _media(self, item: dict[str, Any]) -> BrowseMedia:
+        return BrowseMedia(
+            media_class=MEDIA_CLASSES.get(item["type"], MediaClass.MUSIC),
+            media_content_id=item["uri"],
+            media_content_type=MediaType.MUSIC,
+            title=item["name"] if not item.get("subtitle") else f"{item['name']} – {item['subtitle']}",
+            can_play=item.get("isPlayable", False),
+            can_expand=item.get("isBrowsable", False),
+            thumbnail=self._hub.client.absolute_url(item.get("imageUrl")),
+        )
+
     async def _call(self, request: Any) -> None:
         try:
             await request
+        except AugoraAuthError as err:
+            self._hub.entry.async_start_reauth(self.hass)
+            raise HomeAssistantError(str(err)) from err
         except AugoraError as err:
             if err.code == ERROR_NO_FREE_SPOTIFY_ACCOUNT:
                 holders = ", ".join(f"{h.get('accountName')} → {h.get('playerName')}" for h in err.details.get("holders", []))

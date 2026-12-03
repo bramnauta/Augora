@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.14
+
+- Home Assistant integration: the actions `augora.search` and `augora.browse` return what Augora's search and browse give, as the user of the integration's token, so other programs can search without a token of their own.
+- The media players support `media_player.search_media` (all sources, filtered by media class).
+- When Augora rejects the integration's token while it runs, Home Assistant asks for a new one right away instead of at the next restart.
+
 ## 0.3.13
 
 - Spotify (Soloist) tracks are now captured into memory one by one, faster than they play, and served as a file of the track's length. Cast devices, the Nest Hub included, show the time and progress of a Spotify track and seek and pause in it themselves.

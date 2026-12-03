@@ -192,6 +192,27 @@ mee via `extra: {volume_level: 0.6}` bij `media_player.play_media`. REST: `POST 
 Updates komen realtime binnen via de SignalR-hub. Zijn alle Spotify-accounts bezet, dan geeft de actie
 een fout met wie ze gebruiken.
 
+Zoeken en bladeren kan ook, als de gebruiker van het API-token: een ander programma (een script, een
+NetDaemon-app) hoeft dan geen eigen token te hebben. `media_player.search_media` zoekt in alle bronnen
+(filter met `media_filter_classes`), en twee acties met antwoord geven precies wat de REST-API geeft
+(`items` met `uri`, `type`, `name`, `subtitle`, `imageUrl` als volledig adres, `isPlayable`,
+`isBrowsable`, `provider` en `duration`):
+
+```yaml
+action: augora.search          # GET /api/search
+data:
+  query: Bohemian Rhapsody
+response_variable: results     # {query, items, errors}
+
+action: augora.browse          # GET /api/browse; zonder uri één map per bron
+data:
+  uri: tunein:folder:favorites
+response_variable: folder      # {uri, title, items}
+```
+
+Met meer dan één Augora-server geef je `config_entry_id` mee. Weigert Augora het token (ingetrokken),
+dan vraagt Home Assistant bij Apparaten & services om een nieuw token.
+
 Podcasts zijn per gebruiker: de integratie gebruikt de abonnementen van de gebruiker van het API-token. Verschijnt
 er een nieuwe aflevering van een podcast waarop die gebruiker geabonneerd is (de server controleert elke 30
 minuten), dan komt er een event `augora_new_podcast_episode` op de Home Assistant-bus, bijvoorbeeld voor een
@@ -213,6 +234,13 @@ De data bevat `podcastUri`, `podcastTitle`, `episodeUri` (te gebruiken als `medi
 ## Ontwikkelen
 
 Vereist: .NET SDK 11.0.100+, Docker (optioneel).
+
+De Home Assistant-integratie heeft eigen tests (`tests/homeassistant`), die de integratie in een echte Home
+Assistant laden met vaste antwoorden van Augora. Home Assistant draait niet op Windows; gebruik Linux of een container:
+
+```bash
+docker run --rm -v "$PWD:/src:ro" python:3.13 sh -c "cp -r /src /work && cd /work && pip install -q pytest-homeassistant-custom-component && python -m pytest tests/homeassistant"
+```
 
 ```bash
 dotnet run --project src/Augora.AppHost
